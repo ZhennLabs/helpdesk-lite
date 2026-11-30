@@ -305,7 +305,7 @@ export default function AppLayout({ title = 'Helpdesk', children, onOpenCreateTi
                         </nav>
 
                         <div className="flex items-center gap-2.5 shrink-0">
-                            {!isAdmin && onOpenCreateTicket && (
+                            {onOpenCreateTicket && (
                                 <button
                                     type="button"
                                     onClick={onOpenCreateTicket}

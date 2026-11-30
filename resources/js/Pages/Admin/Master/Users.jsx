@@ -25,8 +25,8 @@ export default function MasterUsers({ admins = [], regularUsers = [] }) {
         name: '',
         email: '',
         password: '',
-        unit: 'Management / IT',
-        sub_unit: 'Pusat Kontrol',
+        unit: '',
+        sub_unit: '',
     });
 
     const {
@@ -494,8 +494,8 @@ export default function MasterUsers({ admins = [], regularUsers = [] }) {
                                     type="text"
                                     value={createData.unit}
                                     onChange={(e) => setCreateData('unit', e.target.value)}
-                                    placeholder="Management / IT"
-                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 focus:border-brand-500 focus:ring-brand-500"
+                                    placeholder="Contoh: Manajemen Umum"
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 placeholder-slate-400 focus:border-brand-500 focus:ring-brand-500"
                                 />
                             </div>
                             <div>
@@ -504,8 +504,8 @@ export default function MasterUsers({ admins = [], regularUsers = [] }) {
                                     type="text"
                                     value={createData.sub_unit}
                                     onChange={(e) => setCreateData('sub_unit', e.target.value)}
-                                    placeholder="Helpdesk Admin"
-                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 focus:border-brand-500 focus:ring-brand-500"
+                                    placeholder="Contoh: Pusat Kontrol"
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 placeholder-slate-400 focus:border-brand-500 focus:ring-brand-500"
                                 />
                             </div>
                         </div>

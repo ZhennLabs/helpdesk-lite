@@ -42,6 +42,7 @@ export default function AdminDashboard({
     urgencies: propUrgencies = [],
     technicians: propTechnicians = [],
     units: propUnits = [],
+    master_units: propMasterUnits = [],
     monthly_chart = [],
     category_distribution = [],
     available_years = [2026],
@@ -53,11 +54,13 @@ export default function AdminDashboard({
     const urgencies = Array.isArray(propUrgencies) ? propUrgencies : [];
     const technicians = Array.isArray(propTechnicians) ? propTechnicians : [];
     const units = Array.isArray(propUnits) ? propUnits : [];
+    const masterUnits = Array.isArray(propMasterUnits) ? propMasterUnits : [];
     const { auth, slaAlerts } = usePage().props;
     const user = auth?.user;
 
     const [selectedTicket, setSelectedTicket] = useState(null);
     const [statusModalTicket, setStatusModalTicket] = useState(null);
+    const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
     const [statusFilter, setStatusFilter] = useState(filters.status || 'all');
     const [categoryFilter, setCategoryFilter] = useState(filters.category_id || '');
@@ -86,6 +89,52 @@ export default function AdminDashboard({
         message: '',
         attachments: [],
     });
+
+    const {
+        data: newTicket,
+        setData: setNewTicket,
+        post: postCreateTicket,
+        processing: submittingTicket,
+        errors: ticketErrors,
+        reset: resetTicketForm,
+    } = useForm({
+        subject: '',
+        category_id: categories[0]?.id || '',
+        urgency_id: urgencies[0]?.id || '',
+        unit: user?.unit || masterUnits[0]?.name || '',
+        sub_unit: user?.sub_unit || '',
+        description: '',
+        attachments: [],
+    });
+
+    const selectedMasterUnitObj = masterUnits.find((u) => u?.name === newTicket.unit);
+    const availableSubUnits = selectedMasterUnitObj?.sub_units || selectedMasterUnitObj?.subUnits || [];
+
+    const openCreateModal = () => {
+        setNewTicket({
+            subject: '',
+            category_id: categories[0]?.id || '',
+            urgency_id: urgencies[0]?.id || '',
+            unit: user?.unit || masterUnits[0]?.name || '',
+            sub_unit: user?.sub_unit || '',
+            description: '',
+            attachments: [],
+        });
+        setIsCreateModalOpen(true);
+    };
+
+    const handleCreateTicketSubmit = (e) => {
+        e.preventDefault();
+        postCreateTicket('/admin/tickets', {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: () => {
+                setIsCreateModalOpen(false);
+                resetTicketForm();
+            },
+            onError: () => toast.error('Gagal membuat tiket. Periksa kembali isian formulir Anda.'),
+        });
+    };
 
     const chatEndRef = useRef(null);
 
@@ -593,7 +642,7 @@ export default function AdminDashboard({
     ];
 
     return (
-        <AppLayout title="Dashboard - Admin Workspace">
+        <AppLayout title="Dashboard - Admin Workspace" onOpenCreateTicket={openCreateModal}>
 
             <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#176B54] via-[#1B775E] to-[#125844] text-white p-6 sm:p-8 lg:p-10 mb-6 shadow-sm border border-emerald-900/20">
 
@@ -611,11 +660,19 @@ export default function AdminDashboard({
                         <div className="mt-6 flex flex-wrap items-center gap-3">
                             <button
                                 type="button"
+                                onClick={openCreateModal}
+                                className="px-5 py-2.5 bg-white text-[#176B54] hover:bg-emerald-50 text-xs font-bold rounded-2xl shadow-sm transition active:scale-98 inline-flex items-center gap-2"
+                            >
+                                <Icon icon="ph:plus-bold" className="w-4 h-4" />
+                                <span>Buat Tiket Baru</span>
+                            </button>
+                            <button
+                                type="button"
                                 onClick={() => {
                                     const el = document.getElementById('daftar-antrean-tiket');
                                     if (el) el.scrollIntoView({ behavior: 'smooth' });
                                 }}
-                                className="px-5 py-2.5 bg-white text-[#176B54] hover:bg-emerald-50 text-xs font-bold rounded-2xl shadow-sm transition active:scale-98 inline-flex items-center gap-2"
+                                className="px-4 py-2.5 bg-white/15 hover:bg-white/25 text-white text-xs font-bold rounded-2xl border border-white/25 backdrop-blur-xs transition inline-flex items-center gap-2"
                             >
                                 <Icon icon="ph:list-bullets-bold" className="w-4 h-4" />
                                 <span>Kelola Antrean Tiket</span>
@@ -1152,6 +1209,213 @@ export default function AdminDashboard({
                     </div>
                 </Modal>
             )}
+
+            <Modal show={isCreateModalOpen} onClose={() => setIsCreateModalOpen(false)} maxWidth="2xl">
+                <div className="p-6">
+                    <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+                        <div>
+                            <h3 className="text-base font-bold text-slate-900">Buat Tiket Kendala Baru</h3>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                                Buat tiket laporan baru langsung dari Admin Workspace.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setIsCreateModalOpen(false)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition"
+                        >
+                            <Icon icon="ph:x-bold" className="w-5 h-5" />
+                        </button>
+                    </div>
+
+                    <form onSubmit={handleCreateTicketSubmit} className="mt-4 space-y-4">
+                        <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">
+                                Judul Kendala / Kebutuhan <span className="text-rose-500">*</span>
+                            </label>
+                            <input
+                                type="text"
+                                value={newTicket.subject}
+                                onChange={(e) => setNewTicket('subject', e.target.value)}
+                                placeholder="Contoh: Printer tidak tersambung di meja registrasi"
+                                required
+                                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 placeholder-slate-400 focus:border-brand-500 focus:ring-brand-500"
+                            />
+                            {ticketErrors.subject && (
+                                <p className="mt-1 text-[11px] text-rose-500 font-medium">{ticketErrors.subject}</p>
+                            )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 mb-1">
+                                    Unit / Departemen (Master) <span className="text-rose-500">*</span>
+                                </label>
+                                <select
+                                    value={newTicket.unit}
+                                    onChange={(e) => {
+                                        const selectedUnitName = e.target.value;
+                                        setNewTicket((prev) => ({
+                                            ...prev,
+                                            unit: selectedUnitName,
+                                            sub_unit: '',
+                                        }));
+                                    }}
+                                    required
+                                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 focus:border-brand-500 focus:ring-brand-500 bg-white"
+                                >
+                                    <option value="">-- Pilih Unit / Bagian --</option>
+                                    {masterUnits.map((u) => (
+                                        <option key={u.id} value={u.name}>
+                                            {u.name} {u.source === 'local' ? '(Lokal)' : ''}
+                                        </option>
+                                    ))}
+                                    {user?.unit && !masterUnits.some((u) => u.name === user.unit) && (
+                                        <option value={user.unit}>{user.unit} (Profil Anda)</option>
+                                    )}
+                                </select>
+                                {ticketErrors.unit && (
+                                    <p className="mt-1 text-[11px] text-rose-500 font-medium">{ticketErrors.unit}</p>
+                                )}
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 mb-1">
+                                    Ruangan / Sub-Unit (Master)
+                                </label>
+                                {availableSubUnits.length > 0 ? (
+                                    <select
+                                        value={newTicket.sub_unit}
+                                        onChange={(e) => setNewTicket('sub_unit', e.target.value)}
+                                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 focus:border-brand-500 focus:ring-brand-500 bg-white"
+                                    >
+                                        <option value="">-- Pilih Ruangan / Sub-Unit (Opsional) --</option>
+                                        {availableSubUnits.map((sub) => (
+                                            <option key={sub.id} value={sub.name}>
+                                                {sub.name} {sub.source === 'local' ? '(Lokal)' : ''}
+                                            </option>
+                                        ))}
+                                    </select>
+                                ) : (
+                                    <input
+                                        type="text"
+                                        value={newTicket.sub_unit}
+                                        onChange={(e) => setNewTicket('sub_unit', e.target.value)}
+                                        placeholder="Nama ruangan atau nomor meja (opsional)"
+                                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 placeholder-slate-400 focus:border-brand-500 focus:ring-brand-500"
+                                    />
+                                )}
+                                {ticketErrors.sub_unit && (
+                                    <p className="mt-1 text-[11px] text-rose-500 font-medium">{ticketErrors.sub_unit}</p>
+                                )}
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 mb-1">
+                                    Kategori Tiket (Master) <span className="text-rose-500">*</span>
+                                </label>
+                                <select
+                                    value={newTicket.category_id}
+                                    onChange={(e) => setNewTicket('category_id', e.target.value)}
+                                    required
+                                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 focus:border-brand-500 focus:ring-brand-500 bg-white"
+                                >
+                                    <option value="">-- Pilih Kategori --</option>
+                                    {categories.map((c) => (
+                                        <option key={c.id} value={c.id}>
+                                            {c.name}
+                                        </option>
+                                    ))}
+                                </select>
+                                {ticketErrors.category_id && (
+                                    <p className="mt-1 text-[11px] text-rose-500 font-medium">{ticketErrors.category_id}</p>
+                                )}
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 mb-1">
+                                    Tingkat Urgensi (Master) <span className="text-rose-500">*</span>
+                                </label>
+                                <select
+                                    value={newTicket.urgency_id}
+                                    onChange={(e) => setNewTicket('urgency_id', e.target.value)}
+                                    required
+                                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 focus:border-brand-500 focus:ring-brand-500 bg-white"
+                                >
+                                    <option value="">-- Pilih Urgensi --</option>
+                                    {urgencies.map((u) => (
+                                        <option key={u.id} value={u.id}>
+                                            {u.name} {u.sla_hours ? `(Target: ${u.sla_hours} Jam)` : ''}
+                                        </option>
+                                    ))}
+                                </select>
+                                {ticketErrors.urgency_id && (
+                                    <p className="mt-1 text-[11px] text-rose-500 font-medium">{ticketErrors.urgency_id}</p>
+                                )}
+                            </div>
+                        </div>
+
+                        <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">
+                                Rincian Deskripsi Masalah <span className="text-rose-500">*</span>
+                            </label>
+                            <textarea
+                                value={newTicket.description}
+                                onChange={(e) => setNewTicket('description', e.target.value)}
+                                rows={4}
+                                placeholder="Jelaskan detail kendala, ruangan, dan kendala yang dihadapi..."
+                                required
+                                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 placeholder-slate-400 focus:border-brand-500 focus:ring-brand-500"
+                            />
+                            {ticketErrors.description && (
+                                <p className="mt-1 text-[11px] text-rose-500 font-medium">{ticketErrors.description}</p>
+                            )}
+                        </div>
+
+                        <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">
+                                Lampiran Foto / Berkas Pendukung (Opsional)
+                            </label>
+                            <input
+                                type="file"
+                                multiple
+                                onChange={(e) => setNewTicket('attachments', Array.from(e.target.files))}
+                                className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200 cursor-pointer"
+                            />
+                            <p className="text-[10px] text-slate-400 mt-1">Maksimal 10MB (Gambar, Dokumen PDF/Word/Excel, ZIP).</p>
+                        </div>
+
+                        <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setIsCreateModalOpen(false)}
+                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition"
+                            >
+                                Batal
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={submittingTicket}
+                                className="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-xs transition disabled:opacity-50 flex items-center gap-2"
+                            >
+                                {submittingTicket ? (
+                                    <>
+                                        <Icon icon="ph:spinner-bold" className="w-4 h-4 animate-spin" />
+                                        <span>Menyimpan Tiket...</span>
+                                    </>
+                                ) : (
+                                    <>
+                                        <Icon icon="ph:paper-plane-right-bold" className="w-4 h-4" />
+                                        <span>Kirim Tiket Sekarang</span>
+                                    </>
+                                )}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </Modal>
         </AppLayout>
     );
 }

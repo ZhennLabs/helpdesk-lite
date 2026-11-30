@@ -59,8 +59,8 @@ class MasterUserController extends Controller
             'email' => strtolower(trim($request->email)),
             'password' => Hash::make($request->password),
             'role' => 'admin',
-            'unit' => $request->unit ?: 'Management / IT',
-            'sub_unit' => $request->sub_unit ?: 'Helpdesk Admin',
+            'unit' => $request->unit ?: 'Manajemen Umum',
+            'sub_unit' => $request->sub_unit ?: null,
             'is_active' => true,
         ]);
 

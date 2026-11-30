@@ -9,11 +9,13 @@ use App\Models\Ticket;
 use App\Models\TicketCategory;
 use App\Models\TicketMessage;
 use App\Models\TicketUrgency;
+use App\Models\Unit;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 use Spatie\SimpleExcel\SimpleExcelWriter;
@@ -180,6 +182,10 @@ class AdminTicketController extends Controller
         $admins = Cache::remember('active_admins_list_v3', 60, fn () =>
             User::where('role', 'admin')->where('is_active', true)->orderBy('name')->get(['id', 'name', 'avatar_url'])->toArray()
         );
+        $masterUnits = Cache::remember('active_units_tree_v3', 60, fn () =>
+            Unit::with(['subUnits' => fn ($q) => $q->where('is_active', true)->orderBy('name', 'asc')])
+                ->where('is_active', true)->orderBy('name', 'asc')->get(['id', 'name', 'source'])->toArray()
+        );
 
         // data grafik bulanan & distribusi kategori
         $selectedYear = (int) ($request->input('year') ?: now()->year);
@@ -234,6 +240,7 @@ class AdminTicketController extends Controller
             'categories' => is_array($categories) ? $categories : [],
             'urgencies' => is_array($urgencies) ? $urgencies : [],
             'units' => is_array($units) ? $units : [],
+            'master_units' => is_array($masterUnits) ? $masterUnits : [],
             'admins' => is_array($admins) ? $admins : [],
             'monthly_chart' => $monthlyChart,
             'category_distribution' => $categoryDistribution,
@@ -473,6 +480,80 @@ class AdminTicketController extends Controller
         ));
 
         return redirect()->back()->with('success', 'Balasan berhasil dikirim.');
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        $user = Auth::user();
+
+        $request->validate([
+            'subject' => 'required|string|max:255',
+            'category_id' => ['required', Rule::exists('ticket_categories', 'id')->where('is_active', true)],
+            'urgency_id' => ['required', Rule::exists('ticket_urgencies', 'id')->where('is_active', true)],
+            'unit' => 'nullable|string|max:100',
+            'sub_unit' => 'nullable|string|max:100',
+            'description' => 'required|string',
+            'attachments' => 'nullable|array|max:5',
+            'attachments.*' => 'nullable|file|mimes:jpeg,jpg,png,gif,webp,pdf,doc,docx,xls,xlsx,zip|max:10240',
+        ]);
+
+        $attachments = [];
+        if ($request->hasFile('attachments')) {
+            $blockedExtensions = ['php', 'phtml', 'exe', 'sh', 'bat', 'cmd', 'js', 'vbs', 'html', 'htm'];
+
+            foreach ($request->file('attachments') as $file) {
+                $ext = strtolower($file->getClientOriginalExtension() ?: 'bin');
+                if (in_array($ext, $blockedExtensions, true)) {
+                    continue;
+                }
+
+                $originalName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
+                $cleanName = preg_replace('/[^a-zA-Z0-9_\-]/', '_', $originalName);
+                $cleanName = trim(preg_replace('/_+/', '_', $cleanName), '_');
+                $filename = time() . '_' . substr(uniqid(), -4) . '_' . ($cleanName ?: 'lampiran') . '.' . $ext;
+
+                $file->storeAs('attachments', $filename, 'public');
+                $attachments[] = [
+                    'name' => $file->getClientOriginalName(),
+                    'url' => '/storage/attachments/' . $filename,
+                    'size' => $file->getSize(),
+                    'type' => $ext,
+                ];
+            }
+        }
+
+        $reporterUnit = $request->filled('unit') ? trim($request->unit) : ($user->unit ?: '-');
+        $reporterSubUnit = $request->filled('sub_unit') ? trim($request->sub_unit) : ($user->sub_unit ?: '-');
+
+        $ticket = Ticket::create([
+            'ticket_number' => Ticket::generateTicketNumber(),
+            'user_id' => $user->id,
+            'reporter_name' => $user->name,
+            'reporter_email' => $user->email,
+            'reporter_unit' => $reporterUnit,
+            'reporter_sub_unit' => $reporterSubUnit,
+            'category_id' => $request->category_id,
+            'urgency_id' => $request->urgency_id,
+            'subject' => $request->subject,
+            'description' => $request->description,
+            'attachments' => !empty($attachments) ? $attachments : null,
+            'status' => 'open',
+        ]);
+
+        $initialMsg = TicketMessage::create([
+            'ticket_id' => $ticket->id,
+            'user_id' => $user->id,
+            'message' => $request->description,
+            'attachments' => !empty($attachments) ? $attachments : null,
+        ]);
+
+        Cache::forget('admin_sla_alerts_summary');
+        Cache::forget('all_ticket_units_v3');
+
+        broadcast(new TicketUpdated($ticket, 'created', "Tiket baru diajukan: {$ticket->ticket_number} - {$ticket->subject}", $user));
+        broadcast(new TicketMessageSent($ticket, $initialMsg));
+
+        return redirect()->back()->with('success', 'Tiket ' . $ticket->ticket_number . ' berhasil dibuat!');
     }
 }
 

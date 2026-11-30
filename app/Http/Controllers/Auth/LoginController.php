@@ -73,6 +73,20 @@ class LoginController extends Controller
 
         
         
+        $localUser = User::where('email', $email)->first();
+        if ($localUser && is_null($localUser->rsam_user_id)) {
+            RateLimiter::hit($throttleKey, 60);
+            Log::warning('Security Incident: Failed local login attempt', [
+                'email' => $email,
+                'ip' => $request->ip(),
+                'user_agent' => $request->userAgent(),
+            ]);
+
+            throw ValidationException::withMessages([
+                'email' => 'Email atau kata sandi salah.',
+            ]);
+        }
+
         $rsamAuth = RsamApiService::verifyCredentials($email, $password);
 
         if ($rsamAuth['success'] && !empty($rsamAuth['user'])) {
