@@ -1,8 +1,10 @@
-﻿import React, { useState } from 'react';
-import { Head, useForm } from '@inertiajs/react';
+import React, { useState, useEffect } from 'react';
+import { Head, useForm, usePage } from '@inertiajs/react';
 import { Icon } from '@iconify/react';
+import { toast } from 'sonner';
 
 export default function Login({ status }) {
+    const { flash } = usePage().props;
     const [showPassword, setShowPassword] = useState(false);
 
     const getCsrfToken = () => {
@@ -19,10 +21,20 @@ export default function Login({ status }) {
         remember: true,
     });
 
+    useEffect(() => {
+        if (flash?.error) {
+            toast.error(flash.error);
+        }
+    }, [flash]);
+
     const submit = (e) => {
         e.preventDefault();
         data._token = getCsrfToken();
         post('/login', {
+            onError: (errs) => {
+                const msg = errs?.email || errs?.password || 'Gagal masuk. Periksa kembali email dan kata sandi Anda.';
+                toast.error(msg);
+            },
             onFinish: () => reset('password'),
         });
     };
@@ -53,8 +65,15 @@ export default function Login({ status }) {
                 <div className="bg-white/95 backdrop-blur-xl py-8 px-6 sm:px-10 shadow-2xl rounded-3xl border border-white/20">
 
                     {status && (
-                        <div className="mb-4 text-xs font-semibold text-emerald-600 bg-emerald-50 p-3 rounded-xl border border-emerald-200">
-                            {status}
+                        <div className="mb-4 text-xs font-semibold text-emerald-700 bg-emerald-50 p-3 rounded-xl border border-emerald-200 flex items-center gap-2">
+                            <Icon icon="ph:check-circle-bold" className="w-4 h-4 shrink-0" />
+                            <span>{status}</span>
+                        </div>
+                    )}
+                    {(flash?.error || errors.email || errors.password) && (
+                        <div className="mb-4 text-xs font-semibold text-rose-700 bg-rose-50 p-3 rounded-xl border border-rose-200 flex items-start gap-2">
+                            <Icon icon="ph:warning-circle-bold" className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                            <span>{flash?.error || errors.email || errors.password}</span>
                         </div>
                     )}
                     <form onSubmit={submit} className="space-y-4">

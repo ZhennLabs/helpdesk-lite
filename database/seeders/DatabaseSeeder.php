@@ -29,56 +29,6 @@ class DatabaseSeeder extends Seeder
             ]
         );
 
-        // 2. Master Kategori Tiket
-        $categories = [
-            [
-                'name' => 'Hardware & Perangkat Keras',
-                'description' => 'Kendala fisik pada PC, Laptop, Monitor, Keyboard, Printer, Scanner, dll.',
-                'icon' => 'ph:desktop-tower-bold',
-                'is_active' => true,
-                'order_index' => 1,
-            ],
-            [
-                'name' => 'Software & Aplikasi',
-                'description' => 'Masalah sistem operasi, software produktivitas, aplikasi internal, atau error sistem.',
-                'icon' => 'ph:app-window-bold',
-                'is_active' => true,
-                'order_index' => 2,
-            ],
-            [
-                'name' => 'Jaringan & Konektivitas',
-                'description' => 'Gangguan sambungan LAN, Wi-Fi, Internet lambat, akses server atau sharing drive.',
-                'icon' => 'ph:wifi-high-bold',
-                'is_active' => true,
-                'order_index' => 3,
-            ],
-            [
-                'name' => 'Akun & Hak Akses',
-                'description' => 'Permintaan reset password, pembuatan akun baru, pembukaan hak akses menu atau database.',
-                'icon' => 'ph:key-bold',
-                'is_active' => true,
-                'order_index' => 4,
-            ],
-            [
-                'name' => 'Fasilitas & Operasional Umum',
-                'description' => 'Kendala sarana pendukung ruangan, kelistrikan peralatan kantor, dsb.',
-                'icon' => 'ph:buildings-bold',
-                'is_active' => true,
-                'order_index' => 5,
-            ],
-            [
-                'name' => 'Lain-lain',
-                'description' => 'Kendala atau pertanyaan operasional lainnya di luar kategori utama.',
-                'icon' => 'ph:dots-three-circle-bold',
-                'is_active' => true,
-                'order_index' => 6,
-            ],
-        ];
-
-        foreach ($categories as $cat) {
-            TicketCategory::updateOrCreate(['name' => $cat['name']], $cat);
-        }
-
         // 3. Master Urgensi / Prioritas Tiket
         $urgencies = [
             [
