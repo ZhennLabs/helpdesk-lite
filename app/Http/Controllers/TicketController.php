@@ -28,8 +28,8 @@ class TicketController extends Controller
             ->with([
                 'category:id,name,icon,description',
                 'urgency:id,name,color,level,sla_hours',
-                'assignedTo:id,name,avatar_url',
-                'resolvedBy:id,name,avatar_url',
+                'assignedTo:id,name,role,avatar_url',
+                'resolvedBy:id,name,role,avatar_url',
                 'messages' => function ($q) {
                     $q->with('user:id,name,role,avatar_url')->orderBy('created_at', 'asc');
                 },
@@ -81,6 +81,7 @@ class TicketController extends Controller
                 'assigned_to' => $t->assignedTo ? [
                     'id' => $t->assignedTo->id,
                     'name' => $t->assignedTo->name,
+                    'role' => $t->assignedTo->role,
                     'avatar_url' => $t->assignedTo->avatar_url,
                 ] : null,
                 'resolved_by' => $t->resolvedBy ? [
@@ -95,6 +96,8 @@ class TicketController extends Controller
                     'sub_unit' => $t->reporter_sub_unit ?: '-',
                 ],
                 'attachments' => is_array($t->attachments) ? $t->attachments : [],
+                'before_photo' => $t->before_photo,
+                'after_photo' => $t->after_photo,
                 'created_at' => $t->created_at->translatedFormat('d M Y, H:i'),
                 'created_at_human' => $t->created_at->diffForHumans(),
                 'updated_at_human' => $t->updated_at->diffForHumans(),

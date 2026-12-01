@@ -41,7 +41,7 @@ class HandleInertiaRequests extends Middleware
             ],
             
             'slaAlerts' => function () use ($user) {
-                if (!$user || $user->role !== 'admin') {
+                if (!$user || !$user->isAdmin()) {
                     return [
                         'urgent_count' => 0,
                         'overdue_count' => 0,

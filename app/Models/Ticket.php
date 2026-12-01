@@ -21,6 +21,8 @@ class Ticket extends Model
         'subject',
         'description',
         'attachments',
+        'before_photo',
+        'after_photo',
         'status',
         'assigned_to',
         'resolved_by',

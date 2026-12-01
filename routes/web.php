@@ -46,7 +46,7 @@ Route::middleware(['auth', 'role:user'])->group(function () {
 });
 
 
-Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')->group(function () {
+Route::middleware(['auth', 'role:admin,teknisi'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/dashboard', [AdminTicketController::class, 'index'])->name('dashboard');
     Route::post('/tickets', [AdminTicketController::class, 'store'])->name('tickets.store')->middleware('throttle:30,1');
     Route::get('/logs', [AdminTicketController::class, 'logs'])->name('logs');

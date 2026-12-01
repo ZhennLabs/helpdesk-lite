@@ -6,7 +6,8 @@ import { toast } from 'sonner';
 export default function AppLayout({ title = 'Helpdesk', children, onOpenCreateTicket = null }) {
     const { auth, flash, url, slaAlerts } = usePage().props;
     const user = auth?.user;
-    const isAdmin = user?.role === 'admin';
+    const isAdmin = user?.role === 'admin' || user?.role === 'teknisi';
+    const isTeknisi = user?.role === 'teknisi';
     const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
     const [isSlaDropdownOpen, setIsSlaDropdownOpen] = useState(false);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -101,7 +102,7 @@ export default function AppLayout({ title = 'Helpdesk', children, onOpenCreateTi
                                 />
                                 <div className="hidden sm:block border-l border-slate-200 pl-3.5 py-0.5">
                                     <span className="block text-xs font-bold text-slate-800 leading-tight">
-                                        {isAdmin ? 'Admin Workspace' : 'Portal Layanan Tiket'}
+                                        {isTeknisi ? 'Teknisi Workspace' : (isAdmin ? 'Admin Workspace' : 'Portal Layanan Tiket')}
                                     </span>
                                     <span className="block text-[10px] text-slate-400 font-medium tracking-wide">
                                         RS Antam Medika
@@ -465,8 +466,8 @@ export default function AppLayout({ title = 'Helpdesk', children, onOpenCreateTi
                                                 <p className="text-xs font-bold text-slate-900 truncate">{user?.name}</p>
                                                 <p className="text-[11px] text-slate-500 truncate">{user?.email}</p>
                                                 <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide bg-slate-100 text-slate-700">
-                                                    <span className={`w-1.5 h-1.5 rounded-full ${isAdmin ? 'bg-indigo-500' : 'bg-emerald-500'}`} />
-                                                    {isAdmin ? 'Administrator' : 'Pengguna'}
+                                                    <span className={`w-1.5 h-1.5 rounded-full ${isTeknisi ? 'bg-teal-500' : (isAdmin ? 'bg-indigo-500' : 'bg-emerald-500')}`} />
+                                                    {isTeknisi ? 'Teknisi' : (isAdmin ? 'Administrator' : 'Pengguna')}
                                                 </div>
                                             </div>
 

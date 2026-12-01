@@ -20,7 +20,7 @@ class RoleMiddleware
             return redirect()->route('login')->with('error', 'Akun Anda sedang dinonaktifkan.');
         }
         if (!in_array($user->role, $roles, true)) {
-            return $user->role === 'admin' ? redirect()->route('admin.dashboard') : redirect()->route('dashboard');
+            return $user->isAdmin() ? redirect()->route('admin.dashboard') : redirect()->route('dashboard');
         }
         return $next($request);
     }

@@ -8,6 +8,7 @@ use App\Services\RsamApiService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -17,7 +18,7 @@ class MasterUserController extends Controller
 
     public function index(Request $request): Response
     {
-        $admins = User::where('role', 'admin')
+        $admins = User::whereIn('role', ['admin', 'teknisi'])
             ->orderBy('name', 'asc')
             ->get(['id', 'name', 'email', 'unit', 'sub_unit', 'role', 'avatar_url', 'is_active', 'created_at']);
 
@@ -50,33 +51,39 @@ class MasterUserController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|email|max:255|unique:users,email',
             'password' => 'required|string|min:6',
+            'role' => 'nullable|in:admin,teknisi',
             'unit' => 'nullable|string|max:100',
             'sub_unit' => 'nullable|string|max:100',
         ]);
+
+        $role = $request->input('role', 'admin');
 
         User::create([
             'name' => $request->name,
             'email' => strtolower(trim($request->email)),
             'password' => Hash::make($request->password),
-            'role' => 'admin',
+            'role' => $role,
             'unit' => $request->unit ?: 'Manajemen Umum',
             'sub_unit' => $request->sub_unit ?: null,
             'is_active' => true,
         ]);
 
-        return redirect()->back()->with('success', 'Akun Administrator baru berhasil ditambahkan.');
+        Cache::forget('active_admins_list_v3');
+
+        return redirect()->back()->with('success', 'Akun ' . ($role === 'teknisi' ? 'Teknisi' : 'Administrator') . ' baru berhasil ditambahkan.');
     }
 
     public function update(Request $request, User $user): RedirectResponse
     {
-        if ($user->role !== 'admin') {
-            abort(403, 'Hanya akun administrator yang dapat dikelola secara lokal.');
+        if (!in_array($user->role, ['admin', 'teknisi'], true)) {
+            abort(403, 'Hanya akun administrator atau teknisi yang dapat dikelola secara lokal.');
         }
 
         $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|email|max:255|unique:users,email,' . $user->id,
             'password' => 'nullable|string|min:6',
+            'role' => 'nullable|in:admin,teknisi',
             'unit' => 'nullable|string|max:100',
             'sub_unit' => 'nullable|string|max:100',
             'is_active' => 'boolean',
@@ -85,6 +92,7 @@ class MasterUserController extends Controller
         $updateData = [
             'name' => $request->name,
             'email' => strtolower(trim($request->email)),
+            'role' => $request->input('role', $user->role),
             'unit' => $request->unit,
             'sub_unit' => $request->sub_unit,
             'is_active' => $request->boolean('is_active', true),
@@ -95,22 +103,24 @@ class MasterUserController extends Controller
         }
 
         $user->update($updateData);
+        Cache::forget('active_admins_list_v3');
 
-        return redirect()->back()->with('success', 'Data administrator berhasil diperbarui.');
+        return redirect()->back()->with('success', 'Data petugas berhasil diperbarui.');
     }
 
     public function destroy(User $user): RedirectResponse
     {
-        if ($user->role !== 'admin') {
-            abort(403, 'Hanya akun administrator yang dapat dihapus dari sistem lokal.');
+        if (!in_array($user->role, ['admin', 'teknisi'], true)) {
+            abort(403, 'Hanya akun administrator atau teknisi yang dapat dihapus dari sistem lokal.');
         }
 
         if ($user->id === Auth::id()) {
-            return redirect()->back()->with('error', 'Anda tidak dapat menghapus akun admin yang sedang Anda gunakan.');
+            return redirect()->back()->with('error', 'Anda tidak dapat menghapus akun yang sedang Anda gunakan.');
         }
 
         $user->delete();
-        return redirect()->back()->with('success', 'Akun administrator berhasil dihapus.');
+        Cache::forget('active_admins_list_v3');
+        return redirect()->back()->with('success', 'Akun petugas berhasil dihapus.');
     }
 
     public function syncFromRsam(): RedirectResponse

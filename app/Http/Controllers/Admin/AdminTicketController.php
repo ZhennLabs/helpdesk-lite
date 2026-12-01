@@ -28,8 +28,8 @@ class AdminTicketController extends Controller
         $query = Ticket::with([
             'category:id,name,icon,description',
             'urgency:id,name,color,level,sla_hours',
-            'assignedTo:id,name,avatar_url',
-            'resolvedBy:id,name,avatar_url',
+            'assignedTo:id,name,role,avatar_url',
+            'resolvedBy:id,name,role,avatar_url',
             'messages' => function ($q) {
                 $q->with('user:id,name,role,avatar_url')->orderBy('created_at', 'asc');
             },
@@ -99,11 +99,13 @@ class AdminTicketController extends Controller
                 'assigned_to' => $t->assignedTo ? [
                     'id' => $t->assignedTo->id,
                     'name' => $t->assignedTo->name,
+                    'role' => $t->assignedTo->role,
                     'avatar_url' => $t->assignedTo->avatar_url,
                 ] : null,
                 'resolved_by' => $t->resolvedBy ? [
                     'id' => $t->resolvedBy->id,
                     'name' => $t->resolvedBy->name,
+                    'role' => $t->resolvedBy->role,
                     'avatar_url' => $t->resolvedBy->avatar_url,
                 ] : null,
                 'reporter' => [
@@ -113,6 +115,8 @@ class AdminTicketController extends Controller
                     'sub_unit' => $t->reporter_sub_unit ?: '-',
                 ],
                 'attachments' => is_array($t->attachments) ? $t->attachments : [],
+                'before_photo' => $t->before_photo,
+                'after_photo' => $t->after_photo,
                 'created_at' => $t->created_at->translatedFormat('d M Y, H:i'),
                 'created_at_human' => $t->created_at->diffForHumans(),
                 'updated_at_human' => $t->updated_at->diffForHumans(),
@@ -180,7 +184,7 @@ class AdminTicketController extends Controller
             Ticket::distinct()->whereNotNull('reporter_unit')->where('reporter_unit', '!=', '')->orderBy('reporter_unit')->pluck('reporter_unit')->toArray()
         );
         $admins = Cache::remember('active_admins_list_v3', 60, fn () =>
-            User::where('role', 'admin')->where('is_active', true)->orderBy('name')->get(['id', 'name', 'avatar_url'])->toArray()
+            User::whereIn('role', ['admin', 'teknisi'])->where('is_active', true)->orderBy('name')->get(['id', 'name', 'role', 'avatar_url'])->toArray()
         );
         $masterUnits = Cache::remember('active_units_tree_v3', 60, fn () =>
             Unit::with(['subUnits' => fn ($q) => $q->where('is_active', true)->orderBy('name', 'asc')])
@@ -242,6 +246,7 @@ class AdminTicketController extends Controller
             'units' => is_array($units) ? $units : [],
             'master_units' => is_array($masterUnits) ? $masterUnits : [],
             'admins' => is_array($admins) ? $admins : [],
+            'technicians' => is_array($admins) ? $admins : [],
             'monthly_chart' => $monthlyChart,
             'category_distribution' => $categoryDistribution,
             'available_years' => $availableYears,
@@ -250,62 +255,85 @@ class AdminTicketController extends Controller
         ]);
     }
 
-    // siapkan data log aktivitas dan statistiknya
+    // siapkan data laporan penanganan tiket (bukan seluruh log chat)
     private function buildLogsData(): array
     {
-        $messages = TicketMessage::with([
-            'ticket:id,ticket_number,subject,reporter_unit,reporter_sub_unit,category_id',
-            'ticket.category:id,name',
-            'user:id,name,role,avatar_url',
+        $tickets = Ticket::with([
+            'category:id,name',
+            'urgency:id,name,color',
+            'assignedTo:id,name,role,avatar_url',
+            'resolvedBy:id,name,role,avatar_url',
+            'messages' => function ($q) {
+                $q->with('user:id,name,role')->orderBy('created_at', 'desc');
+            },
         ])->latest('created_at')->take(500)->get();
 
-        $todayCount = 0;
-        $statusCount = 0;
-        $assignCount = 0;
-        $messageCount = 0;
+        $resolvedCount = 0;
+        $inProgressCount = 0;
+        $withPhotosCount = 0;
 
-        $logs = $messages->map(function ($msg) use (&$todayCount, &$statusCount, &$assignCount, &$messageCount) {
-            $text = (string) $msg->message;
-            $lower = strtolower($text);
+        $statusLabels = [
+            'open' => 'Menunggu',
+            'in_progress' => 'Diproses',
+            'resolved' => 'Selesai',
+            'closed' => 'Ditutup',
+        ];
 
-            if (str_starts_with($text, '[Update Status:')) {
-                $type = 'status';
-                $typeLabel = 'Pembaruan Status';
-                $statusCount++;
-            } elseif (str_contains($lower, 'ditugaskan') || str_contains($lower, 'penugasan')) {
-                $type = 'assign';
-                $typeLabel = 'Penugasan Petugas';
-                $assignCount++;
-            } else {
-                $type = 'message';
-                $typeLabel = 'Tanggapan Pesan';
-                $messageCount++;
+        $logs = $tickets->map(function ($t) use (&$resolvedCount, &$inProgressCount, &$withPhotosCount, $statusLabels) {
+            if (in_array($t->status, ['resolved', 'closed'], true)) {
+                $resolvedCount++;
+            } elseif ($t->status === 'in_progress') {
+                $inProgressCount++;
             }
 
-            if ($msg->created_at?->isToday()) {
-                $todayCount++;
+            if ($t->before_photo && $t->after_photo) {
+                $withPhotosCount++;
             }
+
+            // Ambil catatan penyelesaian/update status terbaru, atau tanggapan terakhir dari admin/teknisi
+            $statusMsg = $t->messages->first(fn ($m) => str_starts_with((string) $m->message, '[Update Status:'));
+            $staffMsg = $t->messages->first(fn ($m) => $m->user && in_array($m->user->role, ['admin', 'teknisi'], true) && !str_starts_with((string) $m->message, '[Penugasan Petugas]'));
+            $chosenMsg = $statusMsg ?: $staffMsg;
+            $resolutionNote = $chosenMsg
+                ? trim(preg_replace('/^\[Update Status:[^\]]+\]\s*/', '', (string) $chosenMsg->message))
+                : '-';
+
+            $handler = $t->resolvedBy ?: $t->assignedTo;
 
             return [
-                'id' => $msg->id,
-                'type' => $type,
-                'type_label' => $typeLabel,
-                'message' => $text,
-                'attachments' => $msg->attachments ?? [],
-                'created_at' => $msg->created_at?->translatedFormat('d M Y, H:i') ?? '-',
-                'created_date' => $msg->created_at?->format('Y-m-d') ?? '',
-                'created_at_human' => $msg->created_at?->diffForHumans() ?? '-',
-                'timestamp' => $msg->created_at?->timestamp ?? 0,
-                'ticket_number' => $msg->ticket?->ticket_number ?? '-',
-                'ticket_subject' => $msg->ticket?->subject ?? '-',
-                'ticket_unit' => $msg->ticket?->reporter_unit ?? '-',
-                'ticket_sub_unit' => $msg->ticket?->reporter_sub_unit ?? '-',
-                'category' => $msg->ticket?->category ? ['name' => $msg->ticket->category->name] : null,
-                'user' => $msg->user ? [
-                    'name' => $msg->user->name,
-                    'role' => $msg->user->role,
-                    'avatar_url' => $msg->user->avatar_url,
+                'id' => $t->id,
+                'ticket_number' => $t->ticket_number,
+                'ticket_subject' => $t->subject,
+                'description' => $t->description,
+                'status' => $t->status,
+                'status_label' => $statusLabels[$t->status] ?? $t->status,
+                'category' => $t->category ? ['name' => $t->category->name] : null,
+                'urgency' => $t->urgency ? ['name' => $t->urgency->name, 'color' => $t->urgency->color] : null,
+                'reporter_name' => $t->reporter_name ?: '-',
+                'ticket_unit' => $t->reporter_unit ?: '-',
+                'ticket_sub_unit' => $t->reporter_sub_unit ?: '-',
+                'assigned_to' => $t->assignedTo ? [
+                    'name' => $t->assignedTo->name,
+                    'role' => $t->assignedTo->role,
+                    'avatar_url' => $t->assignedTo->avatar_url,
                 ] : null,
+                'resolved_by' => $t->resolvedBy ? [
+                    'name' => $t->resolvedBy->name,
+                    'role' => $t->resolvedBy->role,
+                    'avatar_url' => $t->resolvedBy->avatar_url,
+                ] : null,
+                'handler' => $handler ? [
+                    'name' => $handler->name,
+                    'role' => $handler->role,
+                    'avatar_url' => $handler->avatar_url,
+                ] : null,
+                'resolution_note' => $resolutionNote !== '' ? $resolutionNote : '-',
+                'before_photo' => $t->before_photo,
+                'after_photo' => $t->after_photo,
+                'created_at' => $t->created_at?->translatedFormat('d M Y, H:i') ?? '-',
+                'created_date' => $t->created_at?->format('Y-m-d') ?? '',
+                'created_at_human' => $t->created_at?->diffForHumans() ?? '-',
+                'resolved_at' => $t->resolved_at?->translatedFormat('d M Y, H:i') ?? ($t->closed_at?->translatedFormat('d M Y, H:i') ?? '-'),
             ];
         })->values();
 
@@ -313,10 +341,9 @@ class AdminTicketController extends Controller
             'logs' => $logs,
             'stats' => [
                 'total' => $logs->count(),
-                'today' => $todayCount,
-                'status_changes' => $statusCount,
-                'assignments' => $assignCount,
-                'messages' => $messageCount,
+                'resolved' => $resolvedCount,
+                'in_progress' => $inProgressCount,
+                'with_photos' => $withPhotosCount,
             ],
         ];
     }
@@ -328,7 +355,7 @@ class AdminTicketController extends Controller
         return Inertia::render('Admin/Logs', [
             'logs' => $data['logs'],
             'stats' => $data['stats'],
-            'filters' => $request->only(['type']),
+            'filters' => $request->only(['status']),
         ]);
     }
 
@@ -337,7 +364,7 @@ class AdminTicketController extends Controller
         $logs = $this->buildLogsData()['logs'];
 
         $filtered = $logs->filter(function ($row) use ($request) {
-            if ($request->filled('type') && $request->type !== 'all' && $row['type'] !== $request->type) {
+            if ($request->filled('status') && $request->status !== 'all' && $row['status'] !== $request->status) {
                 return false;
             }
             if ($request->filled('unit') && $row['ticket_unit'] !== $request->unit) {
@@ -346,8 +373,14 @@ class AdminTicketController extends Controller
             if ($request->filled('category') && ($row['category']['name'] ?? '') !== $request->category) {
                 return false;
             }
-            if ($request->filled('role') && ($row['user']['role'] ?? '') !== $request->role) {
-                return false;
+            if ($request->filled('role')) {
+                if ($request->role === 'unassigned') {
+                    if ($row['handler'] !== null) {
+                        return false;
+                    }
+                } elseif (($row['handler']['role'] ?? '') !== $request->role) {
+                    return false;
+                }
             }
             if ($request->filled('date_from') && $row['created_date'] < $request->date_from) {
                 return false;
@@ -358,24 +391,36 @@ class AdminTicketController extends Controller
             return true;
         });
 
-        $writer = SimpleExcelWriter::streamDownload('log-aktivitas-' . now()->format('Y-m-d') . '.xlsx');
+        $writer = SimpleExcelWriter::streamDownload('laporan-tiket-' . now()->format('Y-m-d') . '.xlsx');
 
         foreach ($filtered as $row) {
             $writer->addRow([
-                'Waktu' => $row['created_at'],
                 'No. Tiket' => $row['ticket_number'],
-                'Subjek Tiket' => $row['ticket_subject'],
-                'Kategori' => $row['category']['name'] ?? '-',
-                'Pelaku' => $row['user']['name'] ?? 'Sistem',
-                'Peran' => ($row['user']['role'] ?? '') === 'admin' ? 'Admin' : 'Pengguna',
-                'Tipe Log' => $row['type_label'],
+                'Tanggal Buat' => $row['created_at'],
+                'Pembuat Tiket' => $row['reporter_name'],
                 'Unit Kerja' => $row['ticket_unit'],
                 'Sub Unit' => $row['ticket_sub_unit'],
-                'Isi Catatan' => $row['message'],
+                'Kategori' => $row['category']['name'] ?? '-',
+                'Judul Masalah' => $row['ticket_subject'],
+                'Status' => $row['status_label'],
+                'Ditugaskan Kepada' => $row['assigned_to']['name'] ?? '-',
+                'Diselesaikan Oleh' => $row['resolved_by']['name'] ?? '-',
+                'Tanggal Selesai' => $row['resolved_at'],
+                'Catatan Penyelesaian' => $row['resolution_note'],
+                'Foto Before' => $row['before_photo'] ? url($row['before_photo']) : '-',
+                'Foto After' => $row['after_photo'] ? url($row['after_photo']) : '-',
             ]);
         }
 
         return $writer->toBrowser();
+    }
+
+    private function storeStatusPhoto(\Illuminate\Http\UploadedFile $file, string $prefix): string
+    {
+        $ext = strtolower($file->getClientOriginalExtension() ?: 'jpg');
+        $filename = $prefix . '_' . time() . '_' . substr(uniqid(), -5) . '.' . $ext;
+        $file->storeAs('tickets', $filename, 'public');
+        return '/storage/tickets/' . $filename;
     }
 
     public function updateStatus(Request $request, Ticket $ticket): RedirectResponse
@@ -384,15 +429,42 @@ class AdminTicketController extends Controller
             'status' => 'required|in:open,in_progress,resolved,closed',
             'assigned_to' => 'nullable|exists:users,id',
             'admin_note' => 'nullable|string',
+            'note' => 'nullable|string',
+            'before_photo' => [
+                $ticket->before_photo ? 'nullable' : 'required',
+                'image',
+                'mimes:jpeg,jpg,png,gif,webp',
+                'max:10240',
+            ],
+            'after_photo' => [
+                $ticket->after_photo ? 'nullable' : 'required',
+                'image',
+                'mimes:jpeg,jpg,png,gif,webp',
+                'max:10240',
+            ],
+        ], [
+            'before_photo.required' => 'Foto Before wajib diunggah saat mengubah status.',
+            'after_photo.required' => 'Foto After wajib diunggah saat mengubah status.',
+            'before_photo.image' => 'Foto Before harus berupa file gambar (JPG, PNG, GIF, WEBP).',
+            'after_photo.image' => 'Foto After harus berupa file gambar (JPG, PNG, GIF, WEBP).',
         ]);
 
         $oldStatus = $ticket->status;
         $newStatus = $request->status;
+        $oldAssignedTo = $ticket->assigned_to;
 
         $updateData = ['status' => $newStatus];
 
+        if ($request->hasFile('before_photo')) {
+            $updateData['before_photo'] = $this->storeStatusPhoto($request->file('before_photo'), 'before');
+        }
+
+        if ($request->hasFile('after_photo')) {
+            $updateData['after_photo'] = $this->storeStatusPhoto($request->file('after_photo'), 'after');
+        }
+
         if ($request->has('assigned_to')) {
-            $updateData['assigned_to'] = $request->assigned_to;
+            $updateData['assigned_to'] = $request->filled('assigned_to') ? (int) $request->assigned_to : null;
         }
 
         if ($newStatus === 'resolved' && !$ticket->resolved_at) {
@@ -406,11 +478,25 @@ class AdminTicketController extends Controller
 
         $ticket->update($updateData);
 
-        if ($request->filled('admin_note')) {
+        if ($request->filled('assigned_to') && (int) $request->assigned_to !== (int) $oldAssignedTo) {
+            $assignee = User::find((int) $request->assigned_to);
+            if ($assignee) {
+                $roleText = $assignee->role === 'teknisi' ? 'Teknisi' : 'Administrator';
+                TicketMessage::create([
+                    'ticket_id' => $ticket->id,
+                    'user_id' => Auth::id(),
+                    'message' => "[Penugasan Petugas] Tiket ditugaskan kepada: {$assignee->name} ({$roleText})",
+                    'is_internal' => false,
+                ]);
+            }
+        }
+
+        $statusNote = trim((string) ($request->input('admin_note') ?: $request->input('note', '')));
+        if ($statusNote !== '') {
             TicketMessage::create([
                 'ticket_id' => $ticket->id,
                 'user_id' => Auth::id(),
-                'message' => '[Update Status: ' . strtoupper($newStatus) . '] ' . $request->admin_note,
+                'message' => '[Update Status: ' . strtoupper($newStatus) . '] ' . $statusNote,
                 'is_internal' => false,
             ]);
         }

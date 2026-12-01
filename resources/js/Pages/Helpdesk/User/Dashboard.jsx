@@ -757,6 +757,19 @@ export default function UserDashboard({
                                 </div>
                             )}
 
+                            {selectedTicket.assigned_to && (
+                                <div className="bg-teal-50/70 border border-teal-200/80 rounded-2xl p-3 flex items-center gap-2.5 text-xs text-teal-900">
+                                    <Icon icon="ph:user-gear-bold" className="w-4 h-4 text-teal-600 shrink-0" />
+                                    <span>
+                                        Petugas Ditugaskan:{' '}
+                                        <strong>{selectedTicket.assigned_to.name}</strong>{' '}
+                                        <span className="text-[11px] text-teal-700">
+                                            ({selectedTicket.assigned_to.role === 'teknisi' ? 'Teknisi' : 'Administrator'})
+                                        </span>
+                                    </span>
+                                </div>
+                            )}
+
                             {selectedTicket.sla && (
                                 <div
                                     className={`rounded-2xl p-3.5 border flex items-center justify-between gap-3 text-xs ${
@@ -814,6 +827,43 @@ export default function UserDashboard({
                                 <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed">
                                     {selectedTicket.description}
                                 </p>
+
+                                {(selectedTicket.before_photo || selectedTicket.after_photo) && (
+                                    <div className="mt-3 pt-3 border-t border-slate-200/60">
+                                        <p className="text-[11px] font-bold text-slate-600 mb-2 flex items-center gap-1.5">
+                                            <Icon icon="ph:camera-bold" className="w-3.5 h-3.5 text-brand-600" />
+                                            <span>Dokumentasi Penanganan (Before & After):</span>
+                                        </p>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                            {selectedTicket.before_photo && (
+                                                <a
+                                                    href={selectedTicket.before_photo}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="block rounded-xl overflow-hidden border border-slate-200 bg-white hover:border-brand-400 transition"
+                                                >
+                                                    <div className="px-2.5 py-1 bg-slate-100 text-[10px] font-bold text-slate-700">
+                                                        Foto Before
+                                                    </div>
+                                                    <img src={selectedTicket.before_photo} alt="Foto Before" className="w-full h-32 object-cover" />
+                                                </a>
+                                            )}
+                                            {selectedTicket.after_photo && (
+                                                <a
+                                                    href={selectedTicket.after_photo}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="block rounded-xl overflow-hidden border border-slate-200 bg-white hover:border-emerald-400 transition"
+                                                >
+                                                    <div className="px-2.5 py-1 bg-emerald-50 text-[10px] font-bold text-emerald-700">
+                                                        Foto After
+                                                    </div>
+                                                    <img src={selectedTicket.after_photo} alt="Foto After" className="w-full h-32 object-cover" />
+                                                </a>
+                                            )}
+                                        </div>
+                                    </div>
+                                )}
 
                                 {selectedTicket.attachments?.length > 0 && (
                                     <div className="mt-3 pt-3 border-t border-slate-200/60">

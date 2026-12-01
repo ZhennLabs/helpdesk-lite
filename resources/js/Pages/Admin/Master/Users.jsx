@@ -25,6 +25,7 @@ export default function MasterUsers({ admins = [], regularUsers = [] }) {
         name: '',
         email: '',
         password: '',
+        role: 'admin',
         unit: '',
         sub_unit: '',
     });
@@ -40,6 +41,7 @@ export default function MasterUsers({ admins = [], regularUsers = [] }) {
         name: '',
         email: '',
         password: '',
+        role: 'admin',
         unit: '',
         sub_unit: '',
         is_active: true,
@@ -66,6 +68,7 @@ export default function MasterUsers({ admins = [], regularUsers = [] }) {
             name: adm.name,
             email: adm.email,
             password: '',
+            role: adm.role || 'admin',
             unit: adm.unit || '',
             sub_unit: adm.sub_unit || '',
             is_active: Boolean(adm.is_active),
@@ -143,7 +146,9 @@ export default function MasterUsers({ admins = [], regularUsers = [] }) {
                         <span className="font-extrabold text-slate-900 block leading-tight hover:text-brand-600 transition">
                             {row.name}
                         </span>
-                        <span className="text-[10px] text-slate-400 font-medium">Administrator Sistem</span>
+                        <span className="text-[10px] text-slate-400 font-medium">
+                            {row.role === 'teknisi' ? 'Teknisi Lapangan' : 'Administrator Sistem'}
+                        </span>
                     </div>
                 </div>
             ),
@@ -189,14 +194,21 @@ export default function MasterUsers({ admins = [], regularUsers = [] }) {
         },
         {
             key: 'source',
-            label: 'Tipe Akun',
+            label: 'Peran / Role',
             align: 'center',
-            sortable: false,
-            render: () => (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                    <Icon icon="ph:shield-check-bold" className="w-3 h-3" />
-                    <span>Admin Lokal</span>
-                </span>
+            sortable: true,
+            render: (row) => (
+                row.role === 'teknisi' ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">
+                        <Icon icon="ph:wrench-bold" className="w-3 h-3" />
+                        <span>Teknisi</span>
+                    </span>
+                ) : (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                        <Icon icon="ph:shield-check-bold" className="w-3 h-3" />
+                        <span>Administrator</span>
+                    </span>
+                )
             ),
         },
         {
@@ -474,6 +486,21 @@ export default function MasterUsers({ admins = [], regularUsers = [] }) {
 
                         <div>
                             <label className="block text-xs font-bold text-slate-700 mb-1">
+                                Peran (Role) <span className="text-rose-500">*</span>
+                            </label>
+                            <select
+                                value={createData.role}
+                                onChange={(e) => setCreateData('role', e.target.value)}
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 bg-white focus:border-brand-500 focus:ring-brand-500"
+                            >
+                                <option value="admin">Administrator</option>
+                                <option value="teknisi">Teknisi</option>
+                            </select>
+                            {createErrors.role && <p className="text-[11px] text-rose-500 mt-0.5">{createErrors.role}</p>}
+                        </div>
+
+                        <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">
                                 Kata Sandi <span className="text-rose-500">*</span>
                             </label>
                             <input
@@ -563,6 +590,21 @@ export default function MasterUsers({ admins = [], regularUsers = [] }) {
                                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 focus:border-brand-500 focus:ring-brand-500"
                                 />
                                 {editErrors.email && <p className="text-[11px] text-rose-500 mt-0.5">{editErrors.email}</p>}
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 mb-1">
+                                    Peran (Role) <span className="text-rose-500">*</span>
+                                </label>
+                                <select
+                                    value={editData.role}
+                                    onChange={(e) => setEditData('role', e.target.value)}
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 bg-white focus:border-brand-500 focus:ring-brand-500"
+                                >
+                                    <option value="admin">Administrator</option>
+                                    <option value="teknisi">Teknisi</option>
+                                </select>
+                                {editErrors.role && <p className="text-[11px] text-rose-500 mt-0.5">{editErrors.role}</p>}
                             </div>
 
                             <div>

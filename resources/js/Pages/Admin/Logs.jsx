@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Head, Link } from '@inertiajs/react';
+import { Link } from '@inertiajs/react';
 import { Icon } from '@iconify/react';
 import AppLayout from '@/Layouts/AppLayout';
 import DataTable from '@/Components/DataTable';
@@ -7,7 +7,7 @@ import Tooltip from '@/Components/Tooltip';
 import { jsPDF } from 'jspdf';
 
 export default function Logs({ logs = [], stats = {}, filters = {} }) {
-    const [selectedType, setSelectedType] = useState(filters.type || 'all');
+    const [selectedStatus, setSelectedStatus] = useState(filters.status || 'all');
     const [unitFilter, setUnitFilter] = useState('');
     const [categoryFilter, setCategoryFilter] = useState('');
     const [roleFilter, setRoleFilter] = useState('');
@@ -23,10 +23,12 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
         return [...new Set(logs.map((l) => l.category?.name).filter(Boolean))].sort();
     }, [logs]);
 
-    const hasActiveFilters = Boolean(unitFilter || categoryFilter || roleFilter || dateFrom || dateTo || selectedType !== 'all');
+    const hasActiveFilters = Boolean(
+        unitFilter || categoryFilter || roleFilter || dateFrom || dateTo || selectedStatus !== 'all'
+    );
 
     const resetFilters = () => {
-        setSelectedType('all');
+        setSelectedStatus('all');
         setUnitFilter('');
         setCategoryFilter('');
         setRoleFilter('');
@@ -34,18 +36,23 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
         setDateTo('');
     };
 
-    // filter log berdasarkan tab, unit, kategori, peran, dan tanggal
     const filteredLogs = useMemo(() => {
         return logs.filter((l) => {
-            if (selectedType !== 'all' && l.type !== selectedType) return false;
+            if (selectedStatus !== 'all' && l.status !== selectedStatus) return false;
             if (unitFilter && l.ticket_unit !== unitFilter) return false;
             if (categoryFilter && l.category?.name !== categoryFilter) return false;
-            if (roleFilter && l.user?.role !== roleFilter) return false;
+            if (roleFilter) {
+                if (roleFilter === 'unassigned') {
+                    if (l.handler) return false;
+                } else if (l.handler?.role !== roleFilter) {
+                    return false;
+                }
+            }
             if (dateFrom && l.created_date && l.created_date < dateFrom) return false;
             if (dateTo && l.created_date && l.created_date > dateTo) return false;
             return true;
         });
-    }, [logs, selectedType, unitFilter, categoryFilter, roleFilter, dateFrom, dateTo]);
+    }, [logs, selectedStatus, unitFilter, categoryFilter, roleFilter, dateFrom, dateTo]);
 
     const exportToPdf = () => {
         const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
@@ -55,22 +62,23 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
 
         doc.setFontSize(13);
         doc.setFont('helvetica', 'bold');
-        doc.text('Log Aktivitas & Riwayat Tiket - Helpdesk Lite', 14, y);
+        doc.text('Laporan Penanganan Tiket - Helpdesk Lite', 14, y);
         y += 5;
 
         doc.setFontSize(8.5);
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(100);
-        doc.text(`Dicetak: ${new Date().toLocaleString('id-ID')} | Total Data: ${filteredLogs.length}`, 14, y);
+        doc.text(`Dicetak: ${new Date().toLocaleString('id-ID')} | Total Tiket: ${filteredLogs.length}`, 14, y);
         y += 7;
 
         const cols = [
-            { label: 'Waktu', x: 14, w: 30 },
-            { label: 'No. Tiket', x: 45, w: 28 },
-            { label: 'Pelaku', x: 74, w: 38 },
-            { label: 'Tipe', x: 113, w: 30 },
-            { label: 'Unit', x: 144, w: 34 },
-            { label: 'Isi Catatan', x: 179, w: pageW - 193 },
+            { label: 'No. Tiket', x: 14, w: 26 },
+            { label: 'Pembuat Tiket', x: 41, w: 34 },
+            { label: 'Unit', x: 76, w: 28 },
+            { label: 'Masalah', x: 105, w: 46 },
+            { label: 'Petugas Selesai', x: 152, w: 34 },
+            { label: 'Status', x: 187, w: 22 },
+            { label: 'Catatan Penyelesaian', x: 210, w: pageW - 224 },
         ];
 
         const drawHeader = () => {
@@ -89,8 +97,10 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
         doc.setTextColor(51, 65, 85);
 
         filteredLogs.forEach((row) => {
-            const msgLines = doc.splitTextToSize(row.message || '-', cols[5].w - 2);
-            const rowH = Math.max(6, msgLines.length * 3.8 + 2.5);
+            const subjLines = doc.splitTextToSize(row.ticket_subject || '-', cols[3].w - 2);
+            const noteLines = doc.splitTextToSize(row.resolution_note || '-', cols[6].w - 2);
+            const maxLines = Math.max(subjLines.length, noteLines.length, 1);
+            const rowH = Math.max(6.5, maxLines * 3.8 + 2.5);
 
             if (y + rowH > pageH - 12) {
                 doc.addPage();
@@ -101,24 +111,27 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
                 doc.setTextColor(51, 65, 85);
             }
 
-            doc.text((row.created_at || '-').slice(0, 18), cols[0].x + 1, y + 3.5);
-            doc.text((row.ticket_number || '-').slice(0, 16), cols[1].x + 1, y + 3.5);
-            doc.text((row.user?.name || 'Sistem').slice(0, 22), cols[2].x + 1, y + 3.5);
-            doc.text((row.type_label || '-').slice(0, 18), cols[3].x + 1, y + 3.5);
-            doc.text((row.ticket_unit || '-').slice(0, 20), cols[4].x + 1, y + 3.5);
-            doc.text(msgLines, cols[5].x + 1, y + 3.5);
+            const handlerText = row.resolved_by?.name || row.assigned_to?.name || 'Belum ditugaskan';
+
+            doc.text((row.ticket_number || '-').slice(0, 15), cols[0].x + 1, y + 3.5);
+            doc.text((row.reporter_name || '-').slice(0, 20), cols[1].x + 1, y + 3.5);
+            doc.text((row.ticket_unit || '-').slice(0, 16), cols[2].x + 1, y + 3.5);
+            doc.text(subjLines, cols[3].x + 1, y + 3.5);
+            doc.text(handlerText.slice(0, 20), cols[4].x + 1, y + 3.5);
+            doc.text((row.status_label || '-').slice(0, 12), cols[5].x + 1, y + 3.5);
+            doc.text(noteLines, cols[6].x + 1, y + 3.5);
 
             doc.setDrawColor(226, 232, 240);
             doc.line(14, y + rowH - 0.5, pageW - 14, y + rowH - 0.5);
             y += rowH;
         });
 
-        doc.save(`log-aktivitas-${new Date().toISOString().slice(0, 10)}.pdf`);
+        doc.save(`laporan-tiket-${new Date().toISOString().slice(0, 10)}.pdf`);
     };
 
     const exportToExcel = () => {
         const params = new URLSearchParams();
-        if (selectedType !== 'all') params.set('type', selectedType);
+        if (selectedStatus !== 'all') params.set('status', selectedStatus);
         if (unitFilter) params.set('unit', unitFilter);
         if (categoryFilter) params.set('category', categoryFilter);
         if (roleFilter) params.set('role', roleFilter);
@@ -127,152 +140,176 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
         window.location.href = `/admin/logs/export?${params.toString()}`;
     };
 
-    const renderTypeBadge = (row) => {
-        const type = row.type;
-        const typeLabel = row.type_label;
-        if (row.message && (row.message.toLowerCase().includes('selesai') || row.message.includes('Resolved'))) {
+    const renderStatusBadge = (status, label) => {
+        if (status === 'resolved') {
             return (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    <Icon icon="ph:check-circle-bold" className="w-3 h-3 text-emerald-600" />
-                    <span>Ditandai Selesai</span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                    <span>{label}</span>
                 </span>
             );
         }
-        if (type === 'status') {
+        if (status === 'closed') {
             return (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                    <Icon icon="ph:arrows-clockwise-bold" className="w-3 h-3 text-indigo-500" />
-                    <span>{typeLabel || 'Pembaruan Status'}</span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap">
+                    <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                    <span>{label}</span>
                 </span>
             );
         }
-        if (type === 'assign') {
+        if (status === 'in_progress') {
             return (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200">
-                    <Icon icon="ph:user-gear-bold" className="w-3 h-3 text-sky-500" />
-                    <span>{typeLabel || 'Penugasan Petugas'}</span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap">
+                    <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
+                    <span>{label}</span>
                 </span>
             );
         }
         return (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">
-                <Icon icon="ph:chat-dots-bold" className="w-3 h-3 text-teal-500" />
-                <span>{typeLabel || 'Tanggapan Pesan'}</span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                <span>{label}</span>
             </span>
         );
     };
 
     const columns = [
         {
-            key: 'created_at',
-            label: 'Waktu Aktivitas',
+            key: 'ticket_number',
+            label: 'No. Tiket & Waktu',
             align: 'left',
             sortable: true,
-            sortFn: (a, b) => (b.timestamp || 0) - (a.timestamp || 0),
             render: (row) => (
                 <div className="flex flex-col whitespace-nowrap">
-                    <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                        <Icon icon="ph:clock-bold" className="w-3.5 h-3.5 text-slate-400" />
-                        {row.created_at}
+                    <span className="font-mono text-xs font-bold text-brand-700 bg-brand-50 px-2 py-0.5 rounded-md border border-brand-200/60 inline-flex items-center gap-1 w-fit">
+                        <Icon icon="ph:ticket-bold" className="w-3 h-3" />
+                        {row.ticket_number}
                     </span>
-                    <span className="text-[10px] text-slate-400 font-medium pl-5">
-                        {row.created_at_human}
-                    </span>
+                    <span className="text-[11px] text-slate-500 mt-1">{row.created_at}</span>
                 </div>
             ),
         },
         {
-            key: 'ticket_number',
-            label: 'Tiket Terkait',
+            key: 'reporter_name',
+            label: 'Pembuat Tiket',
             align: 'left',
             sortable: true,
             render: (row) => (
-                <div className="flex flex-col max-w-[220px]">
-                    <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-xs font-bold text-brand-700 bg-brand-50 px-2 py-0.5 rounded-md border border-brand-200/60 inline-flex items-center gap-1 whitespace-nowrap">
-                            <Icon icon="ph:ticket-bold" className="w-3 h-3" />
-                            {row.ticket_number}
-                        </span>
-                        {row.category && (
-                            <span className="text-[10px] text-slate-500 font-medium truncate">
-                                • {row.category.name}
-                            </span>
-                        )}
-                    </div>
-                    <span className="text-xs text-slate-700 font-medium truncate mt-1" title={row.ticket_subject}>
-                        {row.ticket_subject}
-                    </span>
+                <div className="max-w-[160px]">
+                    <p className="text-xs font-bold text-slate-900 truncate">{row.reporter_name}</p>
+                    <p className="text-[10px] text-slate-500 truncate">
+                        {row.ticket_unit}
+                        {row.ticket_sub_unit && row.ticket_sub_unit !== '-' ? ` • ${row.ticket_sub_unit}` : ''}
+                    </p>
                 </div>
             ),
         },
         {
-            key: 'user.name',
-            label: 'Pelaku / User',
+            key: 'ticket_subject',
+            label: 'Masalah & Kategori',
             align: 'left',
             sortable: true,
-            render: (row) => {
-                const isAdmin = row.user?.role === 'admin';
-                return (
-                    <div className="flex items-center gap-2.5">
-                        <img
-                            src={row.user?.avatar_url || `https://ui-avatars.com/api/?name=${encodeURIComponent(row.user?.name || 'User')}&background=0D9488&color=fff`}
-                            alt={row.user?.name || 'User'}
-                            className="w-7 h-7 rounded-lg object-cover ring-1 ring-slate-200 shrink-0"
-                        />
-                        <div className="truncate max-w-[130px]">
-                            <p className="text-xs font-bold text-slate-900 truncate leading-tight">
-                                {row.user?.name || 'Sistem'}
-                            </p>
-                            <span className={`inline-block text-[9px] font-bold px-1.5 py-0.2 rounded-full uppercase tracking-wider ${
-                                isAdmin
-                                    ? 'bg-indigo-50 text-indigo-700'
-                                    : 'bg-emerald-50 text-emerald-700'
-                            }`}>
-                                {isAdmin ? 'Admin' : 'Pengguna'}
-                            </span>
-                        </div>
-                    </div>
-                );
-            },
+            render: (row) => (
+                <div className="max-w-[200px]">
+                    <p className="text-xs font-semibold text-slate-800 line-clamp-2" title={row.ticket_subject}>
+                        {row.ticket_subject}
+                    </p>
+                    {row.category && (
+                        <span className="inline-block mt-1 text-[10px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
+                            {row.category.name}
+                        </span>
+                    )}
+                </div>
+            ),
         },
         {
-            key: 'type',
-            label: 'Tipe Log',
+            key: 'handler.name',
+            label: 'Petugas & Penyelesaian',
+            align: 'left',
+            sortable: true,
+            sortValue: (row) => row.handler?.name || '',
+            render: (row) => (
+                <div className="max-w-[260px]">
+                    {row.handler ? (
+                        <div className="flex items-center gap-2 mb-1">
+                            <img
+                                src={row.handler.avatar_url || `https://ui-avatars.com/api/?name=${encodeURIComponent(row.handler.name)}&background=0D9488&color=fff`}
+                                alt={row.handler.name}
+                                className="w-6 h-6 rounded-lg object-cover ring-1 ring-slate-200 shrink-0"
+                            />
+                            <div className="min-w-0">
+                                <p className="text-xs font-bold text-slate-900 truncate leading-tight">
+                                    {row.handler.name}
+                                </p>
+                                <span className={`text-[9px] font-bold uppercase ${row.handler.role === 'teknisi' ? 'text-teal-700' : 'text-indigo-700'}`}>
+                                    {row.resolved_by ? 'Diselesaikan • ' : 'Ditugaskan • '}
+                                    {row.handler.role === 'teknisi' ? 'Teknisi' : 'Admin'}
+                                </span>
+                            </div>
+                        </div>
+                    ) : (
+                        <p className="text-[11px] text-slate-400 italic mb-1">Belum ada petugas</p>
+                    )}
+                    <p className="text-[11px] text-slate-600 line-clamp-2 leading-snug" title={row.resolution_note}>
+                        {row.resolution_note !== '-' ? row.resolution_note : <span className="text-slate-400 italic">Belum ada catatan</span>}
+                    </p>
+                </div>
+            ),
+        },
+        {
+            key: 'status',
+            label: 'Status',
             align: 'center',
             sortable: true,
-            render: (row) => renderTypeBadge(row),
+            render: (row) => (
+                <div className="flex flex-col items-center gap-1">
+                    {renderStatusBadge(row.status, row.status_label)}
+                    {row.resolved_at && row.resolved_at !== '-' && (
+                        <span className="text-[10px] text-slate-400 whitespace-nowrap">{row.resolved_at}</span>
+                    )}
+                </div>
+            ),
         },
         {
-            key: 'message',
-            label: 'Isi Log / Catatan',
-            align: 'justify',
+            key: 'photos',
+            label: 'Foto Before / After',
+            align: 'center',
             sortable: false,
             render: (row) => (
-                <div className="max-w-md">
-                    <p className="text-xs text-slate-700 line-clamp-2 leading-relaxed font-normal text-justify">
-                        {row.message}
-                    </p>
-                    {row.attachments && row.attachments.length > 0 && (
-                        <span className="mt-1 inline-flex items-center gap-1 text-[10px] text-brand-600 font-medium">
-                            <Icon icon="ph:paperclip-bold" className="w-3 h-3" />
-                            {row.attachments.length} Lampiran File
-                        </span>
-                    )}
-                </div>
-            ),
-        },
-        {
-            key: 'ticket_unit',
-            label: 'Unit Kerja',
-            align: 'center',
-            sortable: true,
-            render: (row) => (
-                <div className="text-xs text-slate-600 max-w-[150px] truncate">
-                    <p className="font-semibold text-slate-800 truncate">{row.ticket_unit || '-'}</p>
-                    {row.ticket_sub_unit && row.ticket_sub_unit !== '-' && (
-                        <p className="text-[10px] text-slate-400 truncate">{row.ticket_sub_unit}</p>
-                    )}
-                </div>
+                (row.before_photo || row.after_photo) ? (
+                    <div className="flex items-center justify-center gap-1.5">
+                        {row.before_photo ? (
+                            <Tooltip text="Lihat Foto Before">
+                                <a
+                                    href={row.before_photo}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="block w-10 h-10 rounded-lg overflow-hidden border border-slate-200 hover:border-brand-500 transition shadow-2xs"
+                                >
+                                    <img src={row.before_photo} alt="Before" className="w-full h-full object-cover" />
+                                </a>
+                            </Tooltip>
+                        ) : (
+                            <span className="w-10 h-10 rounded-lg border border-dashed border-slate-200 flex items-center justify-center text-[9px] text-slate-400">-</span>
+                        )}
+                        {row.after_photo ? (
+                            <Tooltip text="Lihat Foto After">
+                                <a
+                                    href={row.after_photo}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="block w-10 h-10 rounded-lg overflow-hidden border border-emerald-200 hover:border-emerald-500 transition shadow-2xs"
+                                >
+                                    <img src={row.after_photo} alt="After" className="w-full h-full object-cover" />
+                                </a>
+                            </Tooltip>
+                        ) : (
+                            <span className="w-10 h-10 rounded-lg border border-dashed border-slate-200 flex items-center justify-center text-[9px] text-slate-400">-</span>
+                        )}
+                    </div>
+                ) : (
+                    <span className="text-[11px] text-slate-400 italic">Belum ada</span>
+                )
             ),
         },
         {
@@ -282,7 +319,7 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
             sortable: false,
             render: (row) => (
                 <div className="flex items-center justify-center gap-1.5">
-                    <Tooltip text="Lihat Detail Log">
+                    <Tooltip text="Lihat Detail Laporan">
                         <button
                             type="button"
                             onClick={() => setDetailLog(row)}
@@ -307,16 +344,16 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
     ];
 
     return (
-        <AppLayout title="Log Aktivitas & Riwayat - Admin">
+        <AppLayout title="Laporan Penanganan Tiket - Admin">
 
             <div className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2.5">
-                        <Icon icon="ph:clock-counter-clockwise-bold" className="w-7 h-7 text-brand-600" />
-                        <span>Log Aktivitas & Riwayat Tiket</span>
+                        <Icon icon="ph:clipboard-text-bold" className="w-7 h-7 text-brand-600" />
+                        <span>Laporan Penanganan Tiket</span>
                     </h1>
                     <p className="mt-1 text-xs text-slate-500">
-                        Catatan seluruh aktivitas tiket, pembaruan status, dan percakapan tanggapan.
+                        Rekapitulasi pembuat tiket, petugas yang menangani/menyelesaikan, catatan penyelesaian, serta foto Before &amp; After.
                     </p>
                 </div>
 
@@ -352,9 +389,9 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 mb-6">
                 <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
                     <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-slate-500">Total Log Aktivitas</span>
+                        <span className="text-xs font-semibold text-slate-500">Total Tiket</span>
                         <div className="w-8 h-8 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center">
-                            <Icon icon="ph:article-bold" className="w-4 h-4 text-brand-600" />
+                            <Icon icon="ph:ticket-bold" className="w-4 h-4 text-brand-600" />
                         </div>
                     </div>
                     <p className="mt-2 text-2xl font-extrabold text-slate-900">{stats.total || 0}</p>
@@ -362,124 +399,90 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
 
                 <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
                     <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-emerald-600">Aktivitas Hari Ini</span>
+                        <span className="text-xs font-semibold text-emerald-600">Selesai / Ditutup</span>
                         <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                            <Icon icon="ph:calendar-check-bold" className="w-4 h-4" />
+                            <Icon icon="ph:check-circle-bold" className="w-4 h-4" />
                         </div>
                     </div>
-                    <p className="mt-2 text-2xl font-extrabold text-emerald-700">{stats.today || 0}</p>
+                    <p className="mt-2 text-2xl font-extrabold text-emerald-600">{stats.resolved || 0}</p>
                 </div>
 
                 <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
                     <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-indigo-600">Pembaruan Status</span>
+                        <span className="text-xs font-semibold text-blue-600">Sedang Diproses</span>
+                        <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+                            <Icon icon="ph:gear-six-bold" className="w-4 h-4" />
+                        </div>
+                    </div>
+                    <p className="mt-2 text-2xl font-extrabold text-blue-600">{stats.in_progress || 0}</p>
+                </div>
+
+                <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
+                    <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-indigo-600">Lengkap Foto Before/After</span>
                         <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
-                            <Icon icon="ph:arrows-clockwise-bold" className="w-4 h-4" />
+                            <Icon icon="ph:camera-bold" className="w-4 h-4" />
                         </div>
                     </div>
-                    <p className="mt-2 text-2xl font-extrabold text-indigo-700">{stats.status_changes || 0}</p>
+                    <p className="mt-2 text-2xl font-extrabold text-indigo-600">{stats.with_photos || 0}</p>
                 </div>
-
-                <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
-                    <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-teal-600">Pesan & Tanggapan</span>
-                        <div className="w-8 h-8 rounded-xl bg-teal-50 text-teal-600 flex items-center justify-center">
-                            <Icon icon="ph:chat-dots-bold" className="w-4 h-4" />
-                        </div>
-                    </div>
-                    <p className="mt-2 text-2xl font-extrabold text-teal-700">{stats.messages || 0}</p>
-                </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 mb-4">
-                <button
-                    type="button"
-                    onClick={() => setSelectedType('all')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
-                        selectedType === 'all'
-                            ? 'bg-slate-900 text-white shadow-xs'
-                            : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-                    }`}
-                >
-                    <Icon icon="ph:list-bullets-bold" className="w-3.5 h-3.5" />
-                    <span>Semua Log ({logs.length})</span>
-                </button>
-                <button
-                    type="button"
-                    onClick={() => setSelectedType('status')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
-                        selectedType === 'status'
-                            ? 'bg-indigo-600 text-white shadow-xs'
-                            : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-                    }`}
-                >
-                    <Icon icon="ph:arrows-clockwise-bold" className="w-3.5 h-3.5" />
-                    <span>Pembaruan Status ({stats.status_changes || 0})</span>
-                </button>
-                <button
-                    type="button"
-                    onClick={() => setSelectedType('assign')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
-                        selectedType === 'assign'
-                            ? 'bg-sky-600 text-white shadow-xs'
-                            : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-                    }`}
-                >
-                    <Icon icon="ph:user-gear-bold" className="w-3.5 h-3.5" />
-                    <span>Penugasan ({stats.assignments || 0})</span>
-                </button>
-                <button
-                    type="button"
-                    onClick={() => setSelectedType('message')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
-                        selectedType === 'message'
-                            ? 'bg-teal-600 text-white shadow-xs'
-                            : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-                    }`}
-                >
-                    <Icon icon="ph:chat-dots-bold" className="w-3.5 h-3.5" />
-                    <span>Pesan / Tanggapan ({stats.messages || 0})</span>
-                </button>
             </div>
 
             <DataTable
                 columns={columns}
                 data={filteredLogs}
-                searchPlaceholder="Cari nomor tiket, nama pelaku, atau isi catatan..."
-                defaultSort={{ key: 'created_at', direction: 'desc' }}
-                emptyMessage="Belum ada riwayat aktivitas log tercatat."
-                filterSlot={
+                searchPlaceholder="Cari nomor tiket, pembuat tiket, petugas, atau catatan penyelesaian..."
+                defaultSort={{ key: 'ticket_number', direction: 'desc' }}
+                emptyMessage="Tidak ada data laporan tiket yang sesuai dengan filter."
+                filters={
                     <div className="flex flex-wrap items-center gap-2">
+                        <select
+                            value={selectedStatus}
+                            onChange={(e) => setSelectedStatus(e.target.value)}
+                            className="py-1.5 px-2.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
+                        >
+                            <option value="all">Semua Status</option>
+                            <option value="open">Menunggu</option>
+                            <option value="in_progress">Diproses</option>
+                            <option value="resolved">Selesai</option>
+                            <option value="closed">Ditutup</option>
+                        </select>
+
                         <select
                             value={unitFilter}
                             onChange={(e) => setUnitFilter(e.target.value)}
-                            className="py-1.5 px-3 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
+                            className="py-1.5 px-2.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
                         >
                             <option value="">Semua Unit</option>
                             {uniqueUnits.map((u) => (
-                                <option key={u} value={u}>{u}</option>
+                                <option key={u} value={u}>
+                                    {u}
+                                </option>
                             ))}
                         </select>
 
                         <select
                             value={categoryFilter}
                             onChange={(e) => setCategoryFilter(e.target.value)}
-                            className="py-1.5 px-3 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
+                            className="py-1.5 px-2.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
                         >
                             <option value="">Semua Kategori</option>
                             {uniqueCategories.map((c) => (
-                                <option key={c} value={c}>{c}</option>
+                                <option key={c} value={c}>
+                                    {c}
+                                </option>
                             ))}
                         </select>
 
                         <select
                             value={roleFilter}
                             onChange={(e) => setRoleFilter(e.target.value)}
-                            className="py-1.5 px-3 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
+                            className="py-1.5 px-2.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
                         >
-                            <option value="">Semua Pelaku</option>
-                            <option value="admin">Admin</option>
-                            <option value="user">Pengguna</option>
+                            <option value="">Semua Petugas</option>
+                            <option value="admin">Administrator</option>
+                            <option value="teknisi">Teknisi</option>
+                            <option value="unassigned">Belum Ditugaskan</option>
                         </select>
 
                         <input
@@ -503,9 +506,9 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
                                 <button
                                     type="button"
                                     onClick={resetFilters}
-                                    className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl transition"
+                                    className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-xl border border-rose-200 transition"
                                 >
-                                    <Icon icon="ph:arrow-counter-clockwise-bold" className="w-4 h-4" />
+                                    <Icon icon="ph:x-circle-bold" className="w-4 h-4" />
                                 </button>
                             </Tooltip>
                         )}
@@ -514,90 +517,107 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
             />
 
             {detailLog && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
-                    <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95">
-                        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+                    <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-2xl overflow-hidden max-h-[90vh] flex flex-col">
+                        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70 shrink-0">
                             <div className="flex items-center gap-2">
-                                <div className="w-8 h-8 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center">
-                                    <Icon icon="ph:clock-counter-clockwise-bold" className="w-4 h-4" />
-                                </div>
-                                <h3 className="text-sm font-bold text-slate-900">Rincian Log Aktivitas</h3>
+                                <Icon icon="ph:clipboard-text-bold" className="w-5 h-5 text-brand-600" />
+                                <h3 className="text-sm font-extrabold text-slate-900">Rincian Laporan Tiket</h3>
                             </div>
                             <button
                                 type="button"
                                 onClick={() => setDetailLog(null)}
-                                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+                                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg"
                             >
                                 <Icon icon="ph:x-bold" className="w-4 h-4" />
                             </button>
                         </div>
 
-                        <div className="mt-4 space-y-3.5 text-xs">
-                            <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-100">
+                        <div className="p-5 space-y-4 text-xs overflow-y-auto">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-mono text-xs font-bold text-brand-700 bg-brand-50 px-2.5 py-1 rounded-lg border border-brand-200/60">
+                                    {detailLog.ticket_number}
+                                </span>
+                                {renderStatusBadge(detailLog.status, detailLog.status_label)}
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200/70">
                                 <div>
-                                    <span className="text-[10px] text-slate-400 font-semibold uppercase">Nomor Tiket</span>
-                                    <p className="font-mono font-bold text-brand-700">{detailLog.ticket_number}</p>
+                                    <p className="text-[10px] font-bold uppercase text-slate-400">Pembuat Tiket</p>
+                                    <p className="font-bold text-slate-900 mt-0.5">{detailLog.reporter_name}</p>
+                                    <p className="text-[11px] text-slate-500">
+                                        {detailLog.ticket_unit}
+                                        {detailLog.ticket_sub_unit !== '-' ? ` • ${detailLog.ticket_sub_unit}` : ''}
+                                    </p>
+                                    <p className="text-[10px] text-slate-400 mt-1">Dibuat: {detailLog.created_at}</p>
                                 </div>
-                                <div className="text-right">
-                                    <span className="text-[10px] text-slate-400 font-semibold uppercase">Waktu</span>
-                                    <p className="font-semibold text-slate-800">{detailLog.created_at}</p>
+                                <div>
+                                    <p className="text-[10px] font-bold uppercase text-slate-400">Petugas Penanganan &amp; Penyelesaian</p>
+                                    <p className="font-bold text-slate-900 mt-0.5">
+                                        {detailLog.resolved_by?.name || detailLog.assigned_to?.name || 'Belum ditugaskan'}
+                                    </p>
+                                    {detailLog.assigned_to && detailLog.resolved_by && detailLog.assigned_to.name !== detailLog.resolved_by.name && (
+                                        <p className="text-[11px] text-slate-500">Ditugaskan ke: {detailLog.assigned_to.name}</p>
+                                    )}
+                                    <p className="text-[10px] text-slate-400 mt-1">Selesai: {detailLog.resolved_at || '-'}</p>
                                 </div>
                             </div>
 
                             <div>
-                                <span className="text-slate-400 font-semibold">Subjek Tiket:</span>
-                                <p className="font-bold text-slate-800 mt-0.5">{detailLog.ticket_subject}</p>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                    <span className="text-slate-400 font-semibold">Pelaku:</span>
-                                    <p className="font-bold text-slate-800 mt-0.5">{detailLog.user?.name} ({detailLog.user?.role})</p>
-                                </div>
-                                <div>
-                                    <span className="text-slate-400 font-semibold">Unit Pengaju:</span>
-                                    <p className="font-bold text-slate-800 mt-0.5">{detailLog.ticket_unit || '-'}</p>
+                                <p className="text-[10px] font-bold uppercase text-slate-400 mb-1">Judul Masalah &amp; Deskripsi</p>
+                                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/70">
+                                    <p className="font-bold text-slate-900">{detailLog.ticket_subject}</p>
+                                    <p className="mt-1 text-slate-700 whitespace-pre-wrap leading-relaxed">{detailLog.description}</p>
                                 </div>
                             </div>
 
                             <div>
-                                <span className="text-slate-400 font-semibold">Isi Catatan / Pesan:</span>
-                                <div className="mt-1.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200/60 text-slate-800 leading-relaxed font-normal whitespace-pre-wrap">
-                                    {detailLog.message}
+                                <p className="text-[10px] font-bold uppercase text-slate-400 mb-1">Catatan Penyelesaian</p>
+                                <div className="p-3 bg-emerald-50/50 rounded-xl border border-emerald-200/70 text-slate-800 whitespace-pre-wrap leading-relaxed">
+                                    {detailLog.resolution_note !== '-' ? detailLog.resolution_note : 'Belum ada catatan penyelesaian.'}
                                 </div>
                             </div>
 
-                            {detailLog.attachments && detailLog.attachments.length > 0 && (
-                                <div>
-                                    <span className="text-slate-400 font-semibold">Lampiran File:</span>
-                                    <div className="mt-1.5 space-y-1">
-                                        {detailLog.attachments.map((file, i) => (
+                            <div>
+                                <p className="text-[10px] font-bold uppercase text-slate-400 mb-1.5">Dokumentasi Foto Before &amp; After</p>
+                                {(detailLog.before_photo || detailLog.after_photo) ? (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        {detailLog.before_photo && (
                                             <a
-                                                key={i}
-                                                href={file.url}
+                                                href={detailLog.before_photo}
                                                 target="_blank"
-                                                rel="noreferrer"
-                                                className="flex items-center gap-2 p-2 rounded-lg bg-brand-50/50 hover:bg-brand-50 text-brand-700 font-medium transition"
+                                                rel="noopener noreferrer"
+                                                className="block rounded-xl overflow-hidden border border-slate-200 bg-white hover:border-brand-400 transition"
                                             >
-                                                <Icon icon="ph:file-arrow-down-bold" className="w-4 h-4" />
-                                                <span className="truncate">{file.name || 'Unduh Lampiran'}</span>
+                                                <div className="px-2.5 py-1.5 bg-slate-100 text-[10px] font-bold text-slate-700">Foto Before</div>
+                                                <img src={detailLog.before_photo} alt="Foto Before" className="w-full h-40 object-cover" />
                                             </a>
-                                        ))}
+                                        )}
+                                        {detailLog.after_photo && (
+                                            <a
+                                                href={detailLog.after_photo}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="block rounded-xl overflow-hidden border border-emerald-200 bg-white hover:border-emerald-400 transition"
+                                            >
+                                                <div className="px-2.5 py-1.5 bg-emerald-50 text-[10px] font-bold text-emerald-700">Foto After</div>
+                                                <img src={detailLog.after_photo} alt="Foto After" className="w-full h-40 object-cover" />
+                                            </a>
+                                        )}
                                     </div>
-                                </div>
-                            )}
+                                ) : (
+                                    <p className="text-slate-400 italic">Belum ada foto Before &amp; After.</p>
+                                )}
+                            </div>
                         </div>
 
-                        <div className="mt-6 pt-3 border-t border-slate-100 flex items-center justify-between">
-                            {detailLog.ticket_number && detailLog.ticket_number !== '-' ? (
-                                <Link
-                                    href={`/admin/dashboard?search=${encodeURIComponent(detailLog.ticket_number)}`}
-                                    className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl font-bold text-xs inline-flex items-center gap-1.5 transition"
-                                >
-                                    <Icon icon="ph:arrow-square-out-bold" className="w-4 h-4" />
-                                    <span>Buka di Pusat Kendali Tiket</span>
-                                </Link>
-                            ) : <div />}
+                        <div className="px-5 py-3 bg-slate-50/70 border-t border-slate-100 flex items-center justify-end gap-2 shrink-0">
+                            <Link
+                                href={`/admin/dashboard?search=${encodeURIComponent(detailLog.ticket_number)}`}
+                                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-brand-600 hover:bg-brand-700 text-white transition"
+                            >
+                                Buka di Dashboard
+                            </Link>
                             <button
                                 type="button"
                                 onClick={() => setDetailLog(null)}
