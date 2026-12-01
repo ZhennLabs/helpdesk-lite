@@ -52,6 +52,7 @@ Route::middleware(['auth', 'role:admin,teknisi'])->prefix('admin')->name('admin.
     Route::get('/logs', [AdminTicketController::class, 'logs'])->name('logs');
     Route::get('/logs/export', [AdminTicketController::class, 'exportLogs'])->name('logs.export');
     Route::post('/tickets/{ticket}/status', [AdminTicketController::class, 'updateStatus'])->name('tickets.updateStatus');
+    Route::post('/tickets/{ticket}/claim', [AdminTicketController::class, 'claim'])->name('tickets.claim');
     Route::post('/tickets/{ticket}/reply', [AdminTicketController::class, 'reply'])->name('tickets.reply');
 
     

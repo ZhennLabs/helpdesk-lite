@@ -15,6 +15,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -35,6 +36,8 @@ class AdminTicketController extends Controller
             },
         ])->latest('created_at');
 
+        $currentUser = Auth::user();
+
         if ($request->filled('status')) {
             if ($request->status === 'resolved') {
                 $query->whereIn('status', ['resolved', 'closed']);
@@ -42,6 +45,10 @@ class AdminTicketController extends Controller
 
             } elseif ($request->status === 'sla_urgent') {
                 $query->whereIn('status', ['open', 'in_progress']);
+            } elseif ($request->status === 'unassigned') {
+                $query->whereIn('status', ['open', 'in_progress'])->whereNull('assigned_to');
+            } elseif ($request->status === 'mine') {
+                $query->whereIn('status', ['open', 'in_progress'])->where('assigned_to', $currentUser->id);
             } elseif (in_array($request->status, ['open', 'in_progress', 'closed'])) {
                 $query->where('status', $request->status);
             } else {
@@ -50,6 +57,19 @@ class AdminTicketController extends Controller
         } else {
 
             $query->whereIn('status', ['open', 'in_progress']);
+        }
+
+        // Teknisi hanya melihat tiket yang ditugaskan/diselesaikan oleh dirinya,
+        // atau tiket yang masih belum selesai & belum memiliki teknisi agar bisa diambil mandiri.
+        if ($currentUser && $currentUser->isTeknisi()) {
+            $query->where(function ($q) use ($currentUser) {
+                $q->where('assigned_to', $currentUser->id)
+                  ->orWhere('resolved_by', $currentUser->id)
+                  ->orWhere(function ($unassigned) {
+                      $unassigned->whereNull('assigned_to')
+                                 ->whereIn('status', ['open', 'in_progress']);
+                  });
+            });
         }
 
         if ($request->filled('category_id')) {
@@ -313,16 +333,19 @@ class AdminTicketController extends Controller
                 'ticket_unit' => $t->reporter_unit ?: '-',
                 'ticket_sub_unit' => $t->reporter_sub_unit ?: '-',
                 'assigned_to' => $t->assignedTo ? [
+                    'id' => $t->assignedTo->id,
                     'name' => $t->assignedTo->name,
                     'role' => $t->assignedTo->role,
                     'avatar_url' => $t->assignedTo->avatar_url,
                 ] : null,
                 'resolved_by' => $t->resolvedBy ? [
+                    'id' => $t->resolvedBy->id,
                     'name' => $t->resolvedBy->name,
                     'role' => $t->resolvedBy->role,
                     'avatar_url' => $t->resolvedBy->avatar_url,
                 ] : null,
                 'handler' => $handler ? [
+                    'id' => $handler->id,
                     'name' => $handler->name,
                     'role' => $handler->role,
                     'avatar_url' => $handler->avatar_url,
@@ -352,10 +375,24 @@ class AdminTicketController extends Controller
     {
         $data = $this->buildLogsData();
 
+        $categories = Cache::remember('active_ticket_categories_v3', 60, fn () =>
+            TicketCategory::where('is_active', true)->orderBy('order_index')->get(['id', 'name', 'icon'])->toArray()
+        );
+        $masterUnits = Cache::remember('active_units_tree_v3', 60, fn () =>
+            Unit::with(['subUnits' => fn ($q) => $q->where('is_active', true)->orderBy('name', 'asc')])
+                ->where('is_active', true)->orderBy('name', 'asc')->get(['id', 'name', 'source'])->toArray()
+        );
+        $technicians = Cache::remember('active_admins_list_v3', 60, fn () =>
+            User::whereIn('role', ['admin', 'teknisi'])->where('is_active', true)->orderBy('name')->get(['id', 'name', 'role', 'avatar_url'])->toArray()
+        );
+
         return Inertia::render('Admin/Logs', [
             'logs' => $data['logs'],
             'stats' => $data['stats'],
-            'filters' => $request->only(['status']),
+            'categories' => is_array($categories) ? $categories : [],
+            'master_units' => is_array($masterUnits) ? $masterUnits : [],
+            'technicians' => is_array($technicians) ? $technicians : [],
+            'filters' => $request->only(['status', 'category', 'unit', 'sub_unit', 'technician', 'date_from', 'date_to']),
         ]);
     }
 
@@ -370,8 +407,25 @@ class AdminTicketController extends Controller
             if ($request->filled('unit') && $row['ticket_unit'] !== $request->unit) {
                 return false;
             }
+            if ($request->filled('sub_unit') && $row['ticket_sub_unit'] !== $request->sub_unit) {
+                return false;
+            }
             if ($request->filled('category') && ($row['category']['name'] ?? '') !== $request->category) {
                 return false;
+            }
+            if ($request->filled('technician')) {
+                if ($request->technician === 'unassigned') {
+                    if ($row['handler'] !== null) {
+                        return false;
+                    }
+                } else {
+                    $techId = (string) $request->technician;
+                    $assignedId = (string) ($row['assigned_to']['id'] ?? '');
+                    $resolvedId = (string) ($row['resolved_by']['id'] ?? '');
+                    if ($assignedId !== $techId && $resolvedId !== $techId) {
+                        return false;
+                    }
+                }
             }
             if ($request->filled('role')) {
                 if ($request->role === 'unassigned') {
@@ -423,11 +477,96 @@ class AdminTicketController extends Controller
         return '/storage/tickets/' . $filename;
     }
 
+    public function claim(Request $request, Ticket $ticket): RedirectResponse
+    {
+        $user = Auth::user();
+
+        $result = DB::transaction(function () use ($ticket, $user) {
+            $lockedTicket = Ticket::with('assignedTo:id,name')
+                ->where('id', $ticket->id)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$lockedTicket) {
+                return ['type' => 'error', 'message' => 'Tiket tidak ditemukan.'];
+            }
+
+            if (in_array($lockedTicket->status, ['resolved', 'closed'], true)) {
+                return ['type' => 'error', 'message' => 'Tiket yang sudah selesai tidak dapat diambil.'];
+            }
+
+            if ($lockedTicket->assigned_to !== null) {
+                if ((int) $lockedTicket->assigned_to === (int) $user->id) {
+                    return ['type' => 'success', 'message' => "Tiket {$lockedTicket->ticket_number} sudah berada dalam penanganan Anda."];
+                }
+
+                $assigneeName = $lockedTicket->assignedTo?->name ?? 'petugas lain';
+                return ['type' => 'error', 'message' => "Tiket {$lockedTicket->ticket_number} sudah diambil oleh {$assigneeName}."];
+            }
+
+            $updateData = [
+                'assigned_to' => $user->id,
+            ];
+
+            if ($lockedTicket->status === 'open') {
+                $updateData['status'] = 'in_progress';
+            }
+
+            $lockedTicket->update($updateData);
+
+            $roleText = $user->role === 'teknisi' ? 'Teknisi' : 'Administrator';
+            TicketMessage::create([
+                'ticket_id' => $lockedTicket->id,
+                'user_id' => $user->id,
+                'message' => "[Penugasan Petugas] Tiket diambil mandiri oleh: {$user->name} ({$roleText})",
+                'is_internal' => false,
+            ]);
+
+            return [
+                'type' => 'success',
+                'message' => "Tiket {$lockedTicket->ticket_number} berhasil diambil dan sekarang dalam penanganan Anda.",
+                'ticket' => $lockedTicket->fresh(),
+            ];
+        });
+
+        if (($result['type'] ?? 'error') !== 'success') {
+            return redirect()->back()->with('error', $result['message']);
+        }
+
+        Cache::forget('admin_sla_alerts_summary');
+
+        if (!empty($result['ticket'])) {
+            broadcast(new TicketUpdated(
+                $result['ticket'],
+                'claimed',
+                "Tiket {$result['ticket']->ticket_number} diambil mandiri oleh {$user->name}",
+                $user
+            ));
+        }
+
+        return redirect()->back()->with('success', $result['message']);
+    }
+
     public function updateStatus(Request $request, Ticket $ticket): RedirectResponse
     {
+        $currentUser = Auth::user();
+
+        if ($currentUser && $currentUser->isTeknisi()) {
+            if ($ticket->assigned_to === null) {
+                return redirect()->back()->with('error', 'Silakan ambil tiket ini secara mandiri terlebih dahulu sebelum memperbarui status.');
+            }
+
+            if ((int) $ticket->assigned_to !== (int) $currentUser->id) {
+                return redirect()->back()->with('error', 'Anda tidak dapat memperbarui status tiket yang sedang ditangani petugas lain.');
+            }
+        }
+
         $request->validate([
             'status' => 'required|in:open,in_progress,resolved,closed',
-            'assigned_to' => 'nullable|exists:users,id',
+            'assigned_to' => [
+                'required',
+                Rule::exists('users', 'id')->where(fn ($q) => $q->whereIn('role', ['admin', 'teknisi'])),
+            ],
             'admin_note' => 'nullable|string',
             'note' => 'nullable|string',
             'before_photo' => [
@@ -443,6 +582,8 @@ class AdminTicketController extends Controller
                 'max:10240',
             ],
         ], [
+            'assigned_to.required' => 'Teknisi / Petugas wajib dipilih saat memperbarui status.',
+            'assigned_to.exists' => 'Teknisi / Petugas yang dipilih tidak valid.',
             'before_photo.required' => 'Foto Before wajib diunggah saat mengubah status.',
             'after_photo.required' => 'Foto After wajib diunggah saat mengubah status.',
             'before_photo.image' => 'Foto Before harus berupa file gambar (JPG, PNG, GIF, WEBP).',
@@ -453,7 +594,14 @@ class AdminTicketController extends Controller
         $newStatus = $request->status;
         $oldAssignedTo = $ticket->assigned_to;
 
-        $updateData = ['status' => $newStatus];
+        $assignedToId = ($currentUser && $currentUser->isTeknisi())
+            ? (int) $currentUser->id
+            : (int) $request->assigned_to;
+
+        $updateData = [
+            'status' => $newStatus,
+            'assigned_to' => $assignedToId,
+        ];
 
         if ($request->hasFile('before_photo')) {
             $updateData['before_photo'] = $this->storeStatusPhoto($request->file('before_photo'), 'before');
@@ -461,10 +609,6 @@ class AdminTicketController extends Controller
 
         if ($request->hasFile('after_photo')) {
             $updateData['after_photo'] = $this->storeStatusPhoto($request->file('after_photo'), 'after');
-        }
-
-        if ($request->has('assigned_to')) {
-            $updateData['assigned_to'] = $request->filled('assigned_to') ? (int) $request->assigned_to : null;
         }
 
         if ($newStatus === 'resolved' && !$ticket->resolved_at) {
@@ -478,8 +622,8 @@ class AdminTicketController extends Controller
 
         $ticket->update($updateData);
 
-        if ($request->filled('assigned_to') && (int) $request->assigned_to !== (int) $oldAssignedTo) {
-            $assignee = User::find((int) $request->assigned_to);
+        if ($assignedToId !== (int) $oldAssignedTo) {
+            $assignee = User::find($assignedToId);
             if ($assignee) {
                 $roleText = $assignee->role === 'teknisi' ? 'Teknisi' : 'Administrator';
                 TicketMessage::create([
@@ -515,6 +659,11 @@ class AdminTicketController extends Controller
 
     public function reply(Request $request, Ticket $ticket): RedirectResponse
     {
+        $currentUser = Auth::user();
+        if ($currentUser && $currentUser->isTeknisi() && $ticket->assigned_to !== null && (int) $ticket->assigned_to !== (int) $currentUser->id) {
+            return redirect()->back()->with('error', 'Anda tidak dapat menanggapi tiket yang sedang ditangani petugas lain.');
+        }
+
         $request->validate([
             'message' => 'required|string',
             'attachments.*' => 'nullable|file|mimes:jpeg,jpg,png,gif,webp,pdf,doc,docx,xls,xlsx,zip|max:10240',

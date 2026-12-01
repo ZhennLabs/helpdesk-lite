@@ -6,32 +6,116 @@ import DataTable from '@/Components/DataTable';
 import Tooltip from '@/Components/Tooltip';
 import { jsPDF } from 'jspdf';
 
-export default function Logs({ logs = [], stats = {}, filters = {} }) {
+export default function Logs({
+    logs = [],
+    stats = {},
+    filters = {},
+    categories: propCategories = [],
+    master_units: propMasterUnits = [],
+    technicians: propTechnicians = [],
+}) {
     const [selectedStatus, setSelectedStatus] = useState(filters.status || 'all');
-    const [unitFilter, setUnitFilter] = useState('');
-    const [categoryFilter, setCategoryFilter] = useState('');
-    const [roleFilter, setRoleFilter] = useState('');
-    const [dateFrom, setDateFrom] = useState('');
-    const [dateTo, setDateTo] = useState('');
+    const [categoryFilter, setCategoryFilter] = useState(filters.category || '');
+    const [unitFilter, setUnitFilter] = useState(filters.unit || '');
+    const [subUnitFilter, setSubUnitFilter] = useState(filters.sub_unit || '');
+    const [technicianFilter, setTechnicianFilter] = useState(filters.technician || '');
+    const [dateFrom, setDateFrom] = useState(filters.date_from || '');
+    const [dateTo, setDateTo] = useState(filters.date_to || '');
     const [detailLog, setDetailLog] = useState(null);
 
-    const uniqueUnits = useMemo(() => {
-        return [...new Set(logs.map((l) => l.ticket_unit).filter((u) => u && u !== '-'))].sort();
-    }, [logs]);
+    const masterUnits = Array.isArray(propMasterUnits) ? propMasterUnits : [];
 
     const uniqueCategories = useMemo(() => {
-        return [...new Set(logs.map((l) => l.category?.name).filter(Boolean))].sort();
-    }, [logs]);
+        const set = new Set();
+        (Array.isArray(propCategories) ? propCategories : []).forEach((c) => {
+            if (c?.name) set.add(c.name);
+        });
+        logs.forEach((l) => {
+            if (l.category?.name) set.add(l.category.name);
+        });
+        return [...set].sort((a, b) => a.localeCompare(b));
+    }, [propCategories, logs]);
 
-    const hasActiveFilters = Boolean(
-        unitFilter || categoryFilter || roleFilter || dateFrom || dateTo || selectedStatus !== 'all'
-    );
+    const uniqueUnits = useMemo(() => {
+        const set = new Set();
+        masterUnits.forEach((u) => {
+            if (u?.name) set.add(u.name);
+        });
+        logs.forEach((l) => {
+            if (l.ticket_unit && l.ticket_unit !== '-') set.add(l.ticket_unit);
+        });
+        return [...set].sort((a, b) => a.localeCompare(b));
+    }, [masterUnits, logs]);
+
+    const uniqueSubUnits = useMemo(() => {
+        const set = new Set();
+        if (unitFilter) {
+            const matchedUnit = masterUnits.find((u) => u?.name === unitFilter);
+            const subs = matchedUnit?.sub_units || matchedUnit?.subUnits || [];
+            subs.forEach((s) => {
+                if (s?.name) set.add(s.name);
+            });
+            logs.forEach((l) => {
+                if (l.ticket_unit === unitFilter && l.ticket_sub_unit && l.ticket_sub_unit !== '-') {
+                    set.add(l.ticket_sub_unit);
+                }
+            });
+        } else {
+            masterUnits.forEach((u) => {
+                const subs = u?.sub_units || u?.subUnits || [];
+                subs.forEach((s) => {
+                    if (s?.name) set.add(s.name);
+                });
+            });
+            logs.forEach((l) => {
+                if (l.ticket_sub_unit && l.ticket_sub_unit !== '-') {
+                    set.add(l.ticket_sub_unit);
+                }
+            });
+        }
+        return [...set].sort((a, b) => a.localeCompare(b));
+    }, [masterUnits, logs, unitFilter]);
+
+    const technicianOptions = useMemo(() => {
+        const map = new Map();
+        (Array.isArray(propTechnicians) ? propTechnicians : []).forEach((t) => {
+            if (t?.id) {
+                map.set(String(t.id), { id: String(t.id), name: t.name, role: t.role });
+            }
+        });
+        logs.forEach((l) => {
+            [l.assigned_to, l.resolved_by].forEach((p) => {
+                if (p?.id && !map.has(String(p.id))) {
+                    map.set(String(p.id), { id: String(p.id), name: p.name, role: p.role });
+                }
+            });
+        });
+        return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
+    }, [propTechnicians, logs]);
+
+    const handleUnitChange = (val) => {
+        setUnitFilter(val);
+        setSubUnitFilter('');
+    };
+
+    const activeFilterCount = [
+        selectedStatus !== 'all',
+        Boolean(categoryFilter),
+        Boolean(unitFilter),
+        Boolean(subUnitFilter),
+        Boolean(technicianFilter),
+        Boolean(dateFrom),
+        Boolean(dateTo),
+    ].filter(Boolean).length;
+
+    const hasActiveFilters = activeFilterCount > 0;
 
     const resetFilters = () => {
         setSelectedStatus('all');
-        setUnitFilter('');
         setCategoryFilter('');
-        setRoleFilter('');
+        setUnitFilter('');
+        setSubUnitFilter('');
+        setTechnicianFilter('');
         setDateFrom('');
         setDateTo('');
     };
@@ -39,20 +123,42 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
     const filteredLogs = useMemo(() => {
         return logs.filter((l) => {
             if (selectedStatus !== 'all' && l.status !== selectedStatus) return false;
-            if (unitFilter && l.ticket_unit !== unitFilter) return false;
             if (categoryFilter && l.category?.name !== categoryFilter) return false;
-            if (roleFilter) {
-                if (roleFilter === 'unassigned') {
+            if (unitFilter && l.ticket_unit !== unitFilter) return false;
+            if (subUnitFilter && l.ticket_sub_unit !== subUnitFilter) return false;
+            if (technicianFilter) {
+                if (technicianFilter === 'unassigned') {
                     if (l.handler) return false;
-                } else if (l.handler?.role !== roleFilter) {
-                    return false;
+                } else {
+                    const assignedId = l.assigned_to?.id ? String(l.assigned_to.id) : '';
+                    const resolvedId = l.resolved_by?.id ? String(l.resolved_by.id) : '';
+                    if (assignedId !== technicianFilter && resolvedId !== technicianFilter) {
+                        return false;
+                    }
                 }
             }
-            if (dateFrom && l.created_date && l.created_date < dateFrom) return false;
-            if (dateTo && l.created_date && l.created_date > dateTo) return false;
+            if (dateFrom && (!l.created_date || l.created_date < dateFrom)) return false;
+            if (dateTo && (!l.created_date || l.created_date > dateTo)) return false;
             return true;
         });
-    }, [logs, selectedStatus, unitFilter, categoryFilter, roleFilter, dateFrom, dateTo]);
+    }, [logs, selectedStatus, categoryFilter, unitFilter, subUnitFilter, technicianFilter, dateFrom, dateTo]);
+
+    const displayStats = useMemo(() => {
+        if (!hasActiveFilters) {
+            return {
+                total: stats.total || logs.length,
+                resolved: stats.resolved || 0,
+                in_progress: stats.in_progress || 0,
+                with_photos: stats.with_photos || 0,
+            };
+        }
+        return {
+            total: filteredLogs.length,
+            resolved: filteredLogs.filter((l) => l.status === 'resolved' || l.status === 'closed').length,
+            in_progress: filteredLogs.filter((l) => l.status === 'in_progress').length,
+            with_photos: filteredLogs.filter((l) => l.before_photo && l.after_photo).length,
+        };
+    }, [hasActiveFilters, stats, logs.length, filteredLogs]);
 
     const exportToPdf = () => {
         const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
@@ -132,9 +238,10 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
     const exportToExcel = () => {
         const params = new URLSearchParams();
         if (selectedStatus !== 'all') params.set('status', selectedStatus);
-        if (unitFilter) params.set('unit', unitFilter);
         if (categoryFilter) params.set('category', categoryFilter);
-        if (roleFilter) params.set('role', roleFilter);
+        if (unitFilter) params.set('unit', unitFilter);
+        if (subUnitFilter) params.set('sub_unit', subUnitFilter);
+        if (technicianFilter) params.set('technician', technicianFilter);
         if (dateFrom) params.set('date_from', dateFrom);
         if (dateTo) params.set('date_to', dateTo);
         window.location.href = `/admin/logs/export?${params.toString()}`;
@@ -394,7 +501,7 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
                             <Icon icon="ph:ticket-bold" className="w-4 h-4 text-brand-600" />
                         </div>
                     </div>
-                    <p className="mt-2 text-2xl font-extrabold text-slate-900">{stats.total || 0}</p>
+                    <p className="mt-2 text-2xl font-extrabold text-slate-900">{displayStats.total}</p>
                 </div>
 
                 <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
@@ -404,7 +511,7 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
                             <Icon icon="ph:check-circle-bold" className="w-4 h-4" />
                         </div>
                     </div>
-                    <p className="mt-2 text-2xl font-extrabold text-emerald-600">{stats.resolved || 0}</p>
+                    <p className="mt-2 text-2xl font-extrabold text-emerald-600">{displayStats.resolved}</p>
                 </div>
 
                 <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
@@ -414,7 +521,7 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
                             <Icon icon="ph:gear-six-bold" className="w-4 h-4" />
                         </div>
                     </div>
-                    <p className="mt-2 text-2xl font-extrabold text-blue-600">{stats.in_progress || 0}</p>
+                    <p className="mt-2 text-2xl font-extrabold text-blue-600">{displayStats.in_progress}</p>
                 </div>
 
                 <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
@@ -424,7 +531,134 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
                             <Icon icon="ph:camera-bold" className="w-4 h-4" />
                         </div>
                     </div>
-                    <p className="mt-2 text-2xl font-extrabold text-indigo-600">{stats.with_photos || 0}</p>
+                    <p className="mt-2 text-2xl font-extrabold text-indigo-600">{displayStats.with_photos}</p>
+                </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 mb-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3.5 border-b border-slate-100">
+                    <div className="flex items-center gap-2">
+                        <Icon icon="ph:funnel-bold" className="w-4 h-4 text-brand-600" />
+                        <span className="text-xs font-bold text-slate-800">Filter Laporan</span>
+                        {hasActiveFilters && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-brand-50 text-brand-700 border border-brand-200/70">
+                                {activeFilterCount} filter aktif
+                            </span>
+                        )}
+                    </div>
+
+                    {hasActiveFilters && (
+                        <button
+                            type="button"
+                            onClick={resetFilters}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold text-rose-600 hover:bg-rose-50 rounded-lg border border-rose-200 transition"
+                        >
+                            <Icon icon="ph:arrow-counter-clockwise-bold" className="w-3.5 h-3.5" />
+                            <span>Reset Filter</span>
+                        </button>
+                    )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
+                    <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Kategori</label>
+                        <select
+                            value={categoryFilter}
+                            onChange={(e) => setCategoryFilter(e.target.value)}
+                            className="w-full py-1.5 px-2.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
+                        >
+                            <option value="">Semua Kategori</option>
+                            {uniqueCategories.map((c) => (
+                                <option key={c} value={c}>
+                                    {c}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+
+                    <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Unit</label>
+                        <select
+                            value={unitFilter}
+                            onChange={(e) => handleUnitChange(e.target.value)}
+                            className="w-full py-1.5 px-2.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
+                        >
+                            <option value="">Semua Unit</option>
+                            {uniqueUnits.map((u) => (
+                                <option key={u} value={u}>
+                                    {u}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+
+                    <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Sub Unit</label>
+                        <select
+                            value={subUnitFilter}
+                            onChange={(e) => setSubUnitFilter(e.target.value)}
+                            className="w-full py-1.5 px-2.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
+                        >
+                            <option value="">Semua Sub Unit</option>
+                            {uniqueSubUnits.map((su) => (
+                                <option key={su} value={su}>
+                                    {su}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+
+                    <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Teknisi / Petugas</label>
+                        <select
+                            value={technicianFilter}
+                            onChange={(e) => setTechnicianFilter(e.target.value)}
+                            className="w-full py-1.5 px-2.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
+                        >
+                            <option value="">Semua Teknisi</option>
+                            <option value="unassigned">Belum Ada Teknisi</option>
+                            {technicianOptions.map((tech) => (
+                                <option key={tech.id} value={tech.id}>
+                                    {tech.name} ({tech.role === 'teknisi' ? 'Teknisi' : 'Admin'})
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+
+                    <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Status</label>
+                        <select
+                            value={selectedStatus}
+                            onChange={(e) => setSelectedStatus(e.target.value)}
+                            className="w-full py-1.5 px-2.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
+                        >
+                            <option value="all">Semua Status</option>
+                            <option value="open">Menunggu</option>
+                            <option value="in_progress">Diproses</option>
+                            <option value="resolved">Selesai</option>
+                            <option value="closed">Ditutup</option>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Dari Tanggal</label>
+                        <input
+                            type="date"
+                            value={dateFrom}
+                            onChange={(e) => setDateFrom(e.target.value)}
+                            className="w-full py-1.5 px-2.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
+                        />
+                    </div>
+
+                    <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Sampai Tanggal</label>
+                        <input
+                            type="date"
+                            value={dateTo}
+                            onChange={(e) => setDateTo(e.target.value)}
+                            className="w-full py-1.5 px-2.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
+                        />
+                    </div>
                 </div>
             </div>
 
@@ -434,86 +668,6 @@ export default function Logs({ logs = [], stats = {}, filters = {} }) {
                 searchPlaceholder="Cari nomor tiket, pembuat tiket, petugas, atau catatan penyelesaian..."
                 defaultSort={{ key: 'ticket_number', direction: 'desc' }}
                 emptyMessage="Tidak ada data laporan tiket yang sesuai dengan filter."
-                filters={
-                    <div className="flex flex-wrap items-center gap-2">
-                        <select
-                            value={selectedStatus}
-                            onChange={(e) => setSelectedStatus(e.target.value)}
-                            className="py-1.5 px-2.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
-                        >
-                            <option value="all">Semua Status</option>
-                            <option value="open">Menunggu</option>
-                            <option value="in_progress">Diproses</option>
-                            <option value="resolved">Selesai</option>
-                            <option value="closed">Ditutup</option>
-                        </select>
-
-                        <select
-                            value={unitFilter}
-                            onChange={(e) => setUnitFilter(e.target.value)}
-                            className="py-1.5 px-2.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
-                        >
-                            <option value="">Semua Unit</option>
-                            {uniqueUnits.map((u) => (
-                                <option key={u} value={u}>
-                                    {u}
-                                </option>
-                            ))}
-                        </select>
-
-                        <select
-                            value={categoryFilter}
-                            onChange={(e) => setCategoryFilter(e.target.value)}
-                            className="py-1.5 px-2.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
-                        >
-                            <option value="">Semua Kategori</option>
-                            {uniqueCategories.map((c) => (
-                                <option key={c} value={c}>
-                                    {c}
-                                </option>
-                            ))}
-                        </select>
-
-                        <select
-                            value={roleFilter}
-                            onChange={(e) => setRoleFilter(e.target.value)}
-                            className="py-1.5 px-2.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
-                        >
-                            <option value="">Semua Petugas</option>
-                            <option value="admin">Administrator</option>
-                            <option value="teknisi">Teknisi</option>
-                            <option value="unassigned">Belum Ditugaskan</option>
-                        </select>
-
-                        <input
-                            type="date"
-                            value={dateFrom}
-                            onChange={(e) => setDateFrom(e.target.value)}
-                            title="Dari Tanggal"
-                            className="py-1.5 px-2.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
-                        />
-
-                        <input
-                            type="date"
-                            value={dateTo}
-                            onChange={(e) => setDateTo(e.target.value)}
-                            title="Sampai Tanggal"
-                            className="py-1.5 px-2.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
-                        />
-
-                        {hasActiveFilters && (
-                            <Tooltip text="Reset Filter">
-                                <button
-                                    type="button"
-                                    onClick={resetFilters}
-                                    className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-xl border border-rose-200 transition"
-                                >
-                                    <Icon icon="ph:x-circle-bold" className="w-4 h-4" />
-                                </button>
-                            </Tooltip>
-                        )}
-                    </div>
-                }
             />
 
             {detailLog && (

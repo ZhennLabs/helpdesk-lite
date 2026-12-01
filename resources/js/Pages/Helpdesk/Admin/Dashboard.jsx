@@ -57,10 +57,12 @@ export default function AdminDashboard({
     const masterUnits = Array.isArray(propMasterUnits) ? propMasterUnits : [];
     const { auth, slaAlerts } = usePage().props;
     const user = auth?.user;
+    const isTeknisi = user?.role === 'teknisi';
 
     const [selectedTicket, setSelectedTicket] = useState(null);
     const [statusModalTicket, setStatusModalTicket] = useState(null);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+    const [claimingTicketId, setClaimingTicketId] = useState(null);
 
     const [statusFilter, setStatusFilter] = useState(filters.status || 'all');
     const [categoryFilter, setCategoryFilter] = useState(filters.category_id || '');
@@ -263,6 +265,31 @@ export default function AdminDashboard({
         );
     };
 
+    const handleClaimTicket = (ticket, e) => {
+        if (e) e.stopPropagation();
+        if (!ticket || claimingTicketId) return;
+        setClaimingTicketId(ticket.id);
+        router.post(
+            `/admin/tickets/${ticket.id}/claim`,
+            {},
+            {
+                preserveScroll: true,
+                onSuccess: (page) => {
+                    const updatedList = Array.isArray(page?.props?.tickets) ? page.props.tickets : [];
+                    if (selectedTicket && selectedTicket.id === ticket.id) {
+                        const updated = updatedList.find((item) => item.id === ticket.id);
+                        if (updated) {
+                            setSelectedTicket(updated);
+                        }
+                    }
+                },
+                onFinish: () => {
+                    setClaimingTicketId(null);
+                },
+            }
+        );
+    };
+
     const openStatusModal = (ticket, e) => {
         if (e) e.stopPropagation();
         setStatusModalTicket(ticket);
@@ -270,7 +297,7 @@ export default function AdminDashboard({
         setAfterPreview(ticket.after_photo || null);
         setStatusData({
             status: ticket.status,
-            assigned_to: ticket.assigned_to?.id ? String(ticket.assigned_to.id) : '',
+            assigned_to: ticket.assigned_to?.id ? String(ticket.assigned_to.id) : (isTeknisi && user?.id ? String(user.id) : ''),
             note: '',
             before_photo: null,
             after_photo: null,
@@ -290,18 +317,28 @@ export default function AdminDashboard({
     const handleStatusSubmit = (e) => {
         e.preventDefault();
         if (!statusModalTicket) return;
-        postStatus(`/admin/tickets/${statusModalTicket.id}/status`, {
+        if (!statusData.assigned_to) {
+            toast.error('Teknisi / Petugas wajib dipilih saat memperbarui status.');
+            return;
+        }
+        const targetId = statusModalTicket.id;
+        postStatus(`/admin/tickets/${targetId}/status`, {
             forceFormData: true,
             preserveScroll: true,
-            onSuccess: () => {
+            onSuccess: (page) => {
                 setStatusModalTicket(null);
                 setBeforePreview(null);
                 setAfterPreview(null);
                 resetStatusForm();
+                const updatedList = Array.isArray(page?.props?.tickets) ? page.props.tickets : [];
+                if (selectedTicket && selectedTicket.id === targetId) {
+                    const updated = updatedList.find((item) => item.id === targetId);
+                    setSelectedTicket(updated || null);
+                }
             },
             onError: (errs) => {
                 const firstErr = Object.values(errs || {})[0];
-                toast.error(firstErr || 'Gagal memperbarui status. Pastikan Foto Before & After sudah diunggah.');
+                toast.error(firstErr || 'Gagal memperbarui status. Pastikan teknisi serta Foto Before & After sudah dilengkapi.');
             },
         });
     };
@@ -640,7 +677,10 @@ export default function AdminDashboard({
                         </div>
                     </div>
                 ) : (
-                    <span className="text-[11px] text-slate-400 italic">Belum ditugaskan</span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/80 whitespace-nowrap">
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                        Belum ada teknisi
+                    </span>
                 )
             ),
         },
@@ -671,33 +711,50 @@ export default function AdminDashboard({
             label: 'Aksi',
             align: 'right',
             sortable: false,
-            render: (t) => (
-                <div className="flex items-center justify-center gap-1.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                    <UiTooltip text="Perbarui Status">
-                        <button
-                            type="button"
-                            onClick={(e) => openStatusModal(t, e)}
-                            className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition"
-                        >
-                            <Icon icon="ph:arrows-clockwise-bold" className="w-4 h-4 text-slate-600" />
-                        </button>
-                    </UiTooltip>
-                    <UiTooltip text="Detail & Respon">
-                        <button
-                            type="button"
-                            onClick={() => setSelectedTicket(t)}
-                            className="p-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 rounded-lg transition"
-                        >
-                            <Icon icon="ph:chats-circle-bold" className="w-4 h-4 text-brand-600" />
-                        </button>
-                    </UiTooltip>
-                </div>
-            ),
+            render: (t) => {
+                const canClaim = isTeknisi && !t.assigned_to && !['resolved', 'closed'].includes(t.status);
+                return (
+                    <div className="flex items-center justify-center gap-1.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        {canClaim ? (
+                            <UiTooltip text="Ambil Tiket Mandiri">
+                                <button
+                                    type="button"
+                                    disabled={claimingTicketId === t.id}
+                                    onClick={(e) => handleClaimTicket(t, e)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg shadow-2xs transition disabled:opacity-50"
+                                >
+                                    <Icon icon="ph:hand-grabbing-bold" className="w-3.5 h-3.5" />
+                                    <span>{claimingTicketId === t.id ? 'Mengambil...' : 'Ambil'}</span>
+                                </button>
+                            </UiTooltip>
+                        ) : (
+                            <UiTooltip text="Perbarui Status">
+                                <button
+                                    type="button"
+                                    onClick={(e) => openStatusModal(t, e)}
+                                    className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition"
+                                >
+                                    <Icon icon="ph:arrows-clockwise-bold" className="w-4 h-4 text-slate-600" />
+                                </button>
+                            </UiTooltip>
+                        )}
+                        <UiTooltip text="Detail & Respon">
+                            <button
+                                type="button"
+                                onClick={() => setSelectedTicket(t)}
+                                className="p-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 rounded-lg transition"
+                            >
+                                <Icon icon="ph:chats-circle-bold" className="w-4 h-4 text-brand-600" />
+                            </button>
+                        </UiTooltip>
+                    </div>
+                );
+            },
         },
     ];
 
     return (
-        <AppLayout title="Dashboard - Admin Workspace" onOpenCreateTicket={openCreateModal}>
+        <AppLayout title="Dashboard - Admin Workspace">
 
             <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#176B54] via-[#1B775E] to-[#125844] text-white p-6 sm:p-8 lg:p-10 mb-6 shadow-sm border border-emerald-900/20">
 
@@ -950,6 +1007,12 @@ export default function AdminDashboard({
                                 className="py-1.5 px-3 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 focus:border-brand-500 focus:ring-brand-500 shadow-2xs"
                             >
                                 <option value="all">Antrean Aktif</option>
+                                {isTeknisi && (
+                                    <>
+                                        <option value="unassigned">Belum Ada Teknisi</option>
+                                        <option value="mine">Tiket Saya</option>
+                                    </>
+                                )}
                                 <option value="sla_urgent">Mendekati / Melewati Batas Waktu</option>
                                 <option value="open">Menunggu</option>
                                 <option value="in_progress">Sedang Diproses</option>
@@ -1039,19 +1102,26 @@ export default function AdminDashboard({
                                 </div>
 
                                 <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">Ditugaskan Kepada (Admin / Teknisi)</label>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                                        Ditugaskan Kepada (Admin / Teknisi) <span className="text-rose-500">*</span>
+                                    </label>
                                     <select
+                                        required
+                                        disabled={isTeknisi}
                                         value={statusData.assigned_to}
                                         onChange={(e) => setStatusData('assigned_to', e.target.value)}
-                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 focus:border-brand-500 focus:ring-brand-500 bg-white"
+                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 focus:border-brand-500 focus:ring-brand-500 bg-white disabled:bg-slate-100 disabled:text-slate-600"
                                     >
-                                        <option value="">-- Belum Ditugaskan --</option>
+                                        <option value="">-- Pilih Teknisi / Petugas --</option>
                                         {technicians.map((tech) => (
                                             <option key={tech.id} value={tech.id}>
                                                 {tech.name} ({tech.role === 'teknisi' ? 'Teknisi' : 'Admin'})
                                             </option>
                                         ))}
                                     </select>
+                                    {statusErrors.assigned_to && (
+                                        <p className="mt-1 text-[11px] text-rose-500 font-medium">{statusErrors.assigned_to}</p>
+                                    )}
                                 </div>
                             </div>
 
@@ -1192,16 +1262,28 @@ export default function AdminDashboard({
                                 <div className="bg-slate-50 border border-slate-200/70 rounded-2xl p-3.5 flex items-center justify-between gap-3">
                                     <div className="flex items-center gap-2.5 text-xs text-slate-600">
                                         <span className="w-2 h-2 rounded-full bg-amber-500" />
-                                        <span>Status: <strong className="text-slate-900">{selectedTicket.status === 'in_progress' ? 'Sedang Diproses Admin' : 'Menunggu Ditangani'}</strong></span>
+                                        <span>Status: <strong className="text-slate-900">{selectedTicket.status === 'in_progress' ? 'Sedang Diproses' : 'Menunggu Ditangani'}</strong></span>
                                     </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => openStatusModal(selectedTicket)}
-                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold transition shadow-xs"
-                                    >
-                                        <Icon icon="ph:check-circle-bold" className="w-3.5 h-3.5" />
-                                        <span>Ubah Status / Tandai Selesai</span>
-                                    </button>
+                                    {isTeknisi && !selectedTicket.assigned_to ? (
+                                        <button
+                                            type="button"
+                                            disabled={claimingTicketId === selectedTicket.id}
+                                            onClick={() => handleClaimTicket(selectedTicket)}
+                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-xs disabled:opacity-50"
+                                        >
+                                            <Icon icon="ph:hand-grabbing-bold" className="w-3.5 h-3.5" />
+                                            <span>{claimingTicketId === selectedTicket.id ? 'Mengambil Tiket...' : 'Ambil Tiket Mandiri'}</span>
+                                        </button>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            onClick={() => openStatusModal(selectedTicket)}
+                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold transition shadow-xs"
+                                        >
+                                            <Icon icon="ph:check-circle-bold" className="w-3.5 h-3.5" />
+                                            <span>Ubah Status / Tandai Selesai</span>
+                                        </button>
+                                    )}
                                 </div>
                             )}
 

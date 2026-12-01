@@ -306,17 +306,6 @@ export default function AppLayout({ title = 'Helpdesk', children, onOpenCreateTi
                         </nav>
 
                         <div className="flex items-center gap-2.5 shrink-0">
-                            {onOpenCreateTicket && (
-                                <button
-                                    type="button"
-                                    onClick={onOpenCreateTicket}
-                                    className="hidden sm:inline-flex items-center gap-2 px-3.5 py-2 bg-gradient-to-r from-brand-600 to-teal-600 hover:from-brand-700 hover:to-teal-700 text-white text-xs font-bold rounded-xl shadow-sm shadow-brand-500/20 active:scale-98 transition-all"
-                                >
-                                    <Icon icon="ph:plus-bold" className="w-4 h-4" />
-                                    <span>Buat Tiket Baru</span>
-                                </button>
-                            )}
-
                             {isAdmin && (
                                 <div className="relative" ref={slaDropdownRef}>
                                     <button
